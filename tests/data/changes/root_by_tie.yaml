@@ -1,0 +1,4 @@
+# Scenario 3: v2 is meant to be the root, but all bridges keep the default priority.
+attributes:
+  - {device: v1, set: {stp: {priority: 32768, root: []}}}
+  - {device: v2, set: {stp: {root: [10]}}}

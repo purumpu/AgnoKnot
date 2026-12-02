@@ -1,0 +1,4 @@
+# Scenario 4: v1 and v5 point at each other for one prefix.
+attributes:
+  - route: {device: v1, prefix: 10.0.70.0/24, next_hop: 10.0.10.5}
+  - route: {device: v5, prefix: 10.0.70.0/24, next_hop: 10.0.10.1}

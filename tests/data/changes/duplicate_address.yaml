@@ -1,0 +1,3 @@
+# Scenario 5: v2 gets the address already used by v1.
+attributes:
+  - {device: v2, interface: Vlan10, set: {mode: svi, vlan: 10, ipv4: 10.0.10.1/24}}
