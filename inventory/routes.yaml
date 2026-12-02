@@ -1,0 +1,12 @@
+static_routes:
+  - {device: core1, prefix: 10.0.20.0/24, next_hop: 10.0.0.2}
+  - {device: core1, prefix: 10.0.1.0/30, next_hop: 10.0.0.2}
+  - {device: core1, prefix: 10.0.50.0/24, next_hop: 10.0.0.2}
+  - {device: core2, prefix: 10.0.10.0/24, next_hop: 10.0.0.1}
+  - {device: core2, prefix: 10.0.50.0/24, next_hop: 10.0.1.2}
+  - {device: vpn1, prefix: 10.0.0.0/16, next_hop: 10.0.1.1}
+  - {device: vpn1, prefix: 10.0.50.0/24, next_hop: 172.16.0.2}
+  - {device: wan1, prefix: 10.0.0.0/16, next_hop: 172.16.0.1}
+  - {device: wan1, prefix: 10.0.50.0/24, next_hop: 172.16.0.6}
+  - {device: br1, prefix: 0.0.0.0/0, next_hop: 172.16.0.5}
+  - {device: srv1, prefix: 0.0.0.0/0, next_hop: 10.0.10.1}

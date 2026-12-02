@@ -1,0 +1,82 @@
+# Ethernet0/0 (IOL), ether1 (CHR) and eth0 (Linux) are reserved for out-of-band management.
+devices:
+  - name: core1
+    platform: ios
+    role: core
+    mgmt_ip: 10.255.0.11
+    interfaces:
+      - {name: Ethernet0/1, mode: routed, ipv4: 10.0.0.1/30, description: core2}
+      - {name: Ethernet0/2, mode: routed, ipv4: 10.0.10.1/24, description: gateway VLAN 10}
+
+  - name: core2
+    platform: ios
+    role: core
+    mgmt_ip: 10.255.0.12
+    interfaces:
+      - {name: Ethernet0/1, mode: routed, ipv4: 10.0.0.2/30, description: core1}
+      - {name: Ethernet0/2, mode: routed, ipv4: 10.0.20.1/24, description: gateway VLAN 20}
+      - {name: Ethernet0/3, mode: routed, ipv4: 10.0.1.1/30, description: vpn1}
+
+  - name: sw1
+    platform: ios
+    role: distribution
+    mgmt_ip: 10.255.0.21
+    stp: {mode: mstp, priority: 4096, root: [10, 20]}
+    interfaces:
+      - {name: Ethernet0/1, mode: access, vlan: 10, description: core1}
+      - {name: Ethernet0/2, mode: trunk, vlans: [10, 20], description: sw2 Po1}
+      - {name: Ethernet0/3, mode: trunk, vlans: [10, 20], description: sw2 Po1}
+      - {name: Ethernet1/0, mode: trunk, vlans: [10, 20], description: dist1}
+
+  - name: sw2
+    platform: ios
+    role: distribution
+    mgmt_ip: 10.255.0.22
+    stp: {mode: mstp, priority: 8192}
+    interfaces:
+      - {name: Ethernet0/1, mode: access, vlan: 20, description: core2}
+      - {name: Ethernet0/2, mode: trunk, vlans: [10, 20], description: sw1 Po1}
+      - {name: Ethernet0/3, mode: trunk, vlans: [10, 20], description: sw1 Po1}
+      - {name: Ethernet1/0, mode: trunk, vlans: [10, 20], description: dist1}
+
+  - name: dist1
+    platform: routeros
+    role: distribution
+    mgmt_ip: 10.255.0.31
+    stp: {mode: rstp, priority: 32768}
+    interfaces:
+      - {name: ether2, mode: trunk, vlans: [10, 20], description: sw1}
+      - {name: ether3, mode: trunk, vlans: [10, 20], description: sw2}
+      - {name: ether4, mode: access, vlan: 10, description: srv1}
+      - {name: vlan20, mode: svi, vlan: 20, ipv4: 10.0.20.2/24}
+
+  - name: br1
+    platform: routeros
+    role: edge
+    mgmt_ip: 10.255.0.32
+    interfaces:
+      - {name: ether2, mode: routed, ipv4: 172.16.0.6/30, description: wan1}
+      - {name: ether3, mode: routed, ipv4: 10.0.50.1/24, description: branch LAN}
+
+  - name: srv1
+    platform: linux
+    role: server
+    mgmt_ip: 10.255.0.41
+    interfaces:
+      - {name: eth1, mode: routed, ipv4: 10.0.10.10/24}
+
+  - name: vpn1
+    platform: linux
+    role: edge
+    mgmt_ip: 10.255.0.42
+    interfaces:
+      - {name: eth1, mode: routed, ipv4: 10.0.1.2/30, description: core2}
+      - {name: eth2, mode: routed, ipv4: 172.16.0.1/30, description: wan1}
+
+  - name: wan1
+    platform: linux
+    role: wan
+    mgmt_ip: 10.255.0.43
+    interfaces:
+      - {name: eth1, mode: routed, ipv4: 172.16.0.2/30, description: vpn1}
+      - {name: eth2, mode: routed, ipv4: 172.16.0.5/30, description: br1}

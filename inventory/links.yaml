@@ -1,0 +1,12 @@
+links:
+  - {a: "core1:Ethernet0/1", b: "core2:Ethernet0/1"}
+  - {a: "core1:Ethernet0/2", b: "sw1:Ethernet0/1"}
+  - {a: "core2:Ethernet0/2", b: "sw2:Ethernet0/1"}
+  - {a: "sw1:Ethernet0/2", b: "sw2:Ethernet0/2", lag: Po1}
+  - {a: "sw1:Ethernet0/3", b: "sw2:Ethernet0/3", lag: Po1}
+  - {a: "sw1:Ethernet1/0", b: "dist1:ether2"}
+  - {a: "sw2:Ethernet1/0", b: "dist1:ether3"}
+  - {a: "dist1:ether4", b: "srv1:eth1"}
+  - {a: "core2:Ethernet0/3", b: "vpn1:eth1"}
+  - {a: "vpn1:eth2", b: "wan1:eth1", speed: 100}
+  - {a: "wan1:eth2", b: "br1:ether2", speed: 100}

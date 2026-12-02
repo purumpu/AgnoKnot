@@ -1,0 +1,12 @@
+# Working topology of the lab (dissertation passport, section "Стенд").
+# Management is out of band (10.255.0.0/24); the control node is the C1 anchor in the data plane.
+network:
+  name: agnoknot-lab
+  control_node: core1
+
+services:
+  ntp: [10.255.0.10]
+  dns: [10.255.0.10]
+  syslog: [10.255.0.10]
+  banner: "Authorized access only"
+  ssh: {version: 2, timeout: 60}

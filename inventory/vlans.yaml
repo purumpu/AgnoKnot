@@ -1,0 +1,3 @@
+vlans:
+  - {id: 10, name: servers, stp: true}
+  - {id: 20, name: users, stp: true}
