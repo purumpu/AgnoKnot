@@ -16,7 +16,7 @@ def messages(exc: ModelError) -> str:
 
 
 def test_load_five_node_model(five_nodes_path):
-    """FR-1: devices, interfaces, links, VLANs, addresses, STP and routes are loaded from YAML."""
+    """ФВ-1: devices, interfaces, links, VLANs, addresses, STP and routes are loaded from YAML."""
     m = load_model(five_nodes_path)
     assert set(m.devices) == {"v1", "v2", "v3", "v4", "v5"}
     assert m.control_node == "v1"
@@ -33,7 +33,7 @@ def test_load_five_node_model(five_nodes_path):
 
 
 def test_sigma_follows_device_mode_and_vlan_flag(five_nodes_data):
-    """FR-1: sigma_w(v) is derived from the device STP mode and the VLAN STP flag."""
+    """ФВ-1: sigma_w(v) is derived from the device STP mode and the VLAN STP flag."""
     m = parse_model(five_nodes_data)
     assert m.sigma(10, "v3") and not m.sigma(10, "v5")
     five_nodes_data["vlans"][0]["stp"] = False
@@ -41,7 +41,7 @@ def test_sigma_follows_device_mode_and_vlan_flag(five_nodes_data):
 
 
 def test_link_cost_defaults_to_rstp_cost(five_nodes_data):
-    """FR-1: port cost gamma(e) comes from link speed unless set explicitly."""
+    """ФВ-1: port cost gamma(e) comes from link speed unless set explicitly."""
     five_nodes_data["links"][0]["speed"] = 10000
     five_nodes_data["links"][1]["stp_cost"] = 7
     m = parse_model(five_nodes_data)
@@ -49,7 +49,7 @@ def test_link_cost_defaults_to_rstp_cost(five_nodes_data):
 
 
 def test_directory_is_merged(tmp_path, five_nodes_data):
-    """FR-1: a model split into several YAML files is merged."""
+    """ФВ-1: a model split into several YAML files is merged."""
     data = five_nodes_data
     (tmp_path / "a.yaml").write_text(yaml.safe_dump({"network": data["network"], "devices": data["devices"][:3]}))
     (tmp_path / "b.yml").write_text(yaml.safe_dump({"devices": data["devices"][3:], "links": data["links"]}))
@@ -60,7 +60,7 @@ def test_directory_is_merged(tmp_path, five_nodes_data):
 
 
 def test_directory_rejects_repeated_section(tmp_path, five_nodes_data):
-    """FR-2: a non-list section defined in two files is an error."""
+    """ФВ-2: a non-list section defined in two files is an error."""
     (tmp_path / "a.yaml").write_text(yaml.safe_dump({"network": five_nodes_data["network"]}))
     (tmp_path / "b.yaml").write_text(yaml.safe_dump({"network": five_nodes_data["network"]}))
     with pytest.raises(ModelError) as exc:
@@ -85,7 +85,7 @@ def test_directory_rejects_repeated_section(tmp_path, five_nodes_data):
     ],
 )
 def test_schema_violations(five_nodes_data, mutate, fragment):
-    """FR-2: required fields, types and enumerations are checked by JSON Schema."""
+    """ФВ-2: required fields, types and enumerations are checked by JSON Schema."""
     mutate(five_nodes_data)
     with pytest.raises(ModelError) as exc:
         parse_model(five_nodes_data)
@@ -103,7 +103,7 @@ def test_schema_violations(five_nodes_data, mutate, fragment):
     ],
 )
 def test_identifier_uniqueness(five_nodes_data, mutate, fragment):
-    """FR-2: device names, VLAN ids, interface names and link endpoints are unique."""
+    """ФВ-2: device names, VLAN ids, interface names and link endpoints are unique."""
     mutate(five_nodes_data)
     with pytest.raises(ModelError) as exc:
         parse_model(five_nodes_data)
@@ -124,7 +124,7 @@ def test_identifier_uniqueness(five_nodes_data, mutate, fragment):
     ],
 )
 def test_references(five_nodes_data, mutate, fragment):
-    """FR-2: references to devices, interfaces and VLANs resolve."""
+    """ФВ-2: references to devices, interfaces and VLANs resolve."""
     mutate(five_nodes_data)
     with pytest.raises(ModelError) as exc:
         parse_model(five_nodes_data)
@@ -132,7 +132,7 @@ def test_references(five_nodes_data, mutate, fragment):
 
 
 def test_lag_must_join_one_device_pair(five_nodes_data):
-    """FR-2: members of an aggregated channel connect the same two devices."""
+    """ФВ-2: members of an aggregated channel connect the same two devices."""
     five_nodes_data["links"][0]["lag"] = "po1"
     five_nodes_data["links"][1]["lag"] = "po1"
     with pytest.raises(ModelError) as exc:
@@ -141,7 +141,7 @@ def test_lag_must_join_one_device_pair(five_nodes_data):
 
 
 def test_duplicate_interface_address(five_nodes_data):
-    """FR-2: an IP address is assigned to at most one interface."""
+    """ФВ-2: an IP address is assigned to at most one interface."""
     interface(five_nodes_data, "v5", "eth1")["ipv4"] = "10.0.10.1/24"
     with pytest.raises(ModelError) as exc:
         parse_model(five_nodes_data)
@@ -151,7 +151,7 @@ def test_duplicate_interface_address(five_nodes_data):
 
 
 def test_duplicate_management_address(five_nodes_data):
-    """FR-2: management addresses are unique."""
+    """ФВ-2: management addresses are unique."""
     device(five_nodes_data, "v2")["mgmt_ip"] = "10.255.0.11"
     with pytest.raises(ModelError) as exc:
         parse_model(five_nodes_data)
@@ -160,7 +160,7 @@ def test_duplicate_management_address(five_nodes_data):
 
 @pytest.mark.parametrize("addr", ["10.0.10.0/24", "10.0.10.255/24"])
 def test_network_and_broadcast_addresses_rejected(five_nodes_data, addr):
-    """FR-2: interface addresses are host addresses of their subnet."""
+    """ФВ-2: interface addresses are host addresses of their subnet."""
     interface(five_nodes_data, "v5", "eth1")["ipv4"] = addr
     with pytest.raises(ModelError) as exc:
         parse_model(five_nodes_data)
@@ -169,7 +169,7 @@ def test_network_and_broadcast_addresses_rejected(five_nodes_data, addr):
 
 @pytest.mark.parametrize("field, value", [("prefix", "10.0.50.1/24"), ("prefix", "10.0.300.0/24")])
 def test_invalid_route_prefix(five_nodes_data, field, value):
-    """FR-2: route prefixes are valid network addresses."""
+    """ФВ-2: route prefixes are valid network addresses."""
     five_nodes_data["static_routes"][0][field] = value
     with pytest.raises(ModelError) as exc:
         parse_model(five_nodes_data)

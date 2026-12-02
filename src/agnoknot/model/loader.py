@@ -1,4 +1,4 @@
-"""Loading the model from YAML and validating it against the JSON Schema (FR-1, FR-2)."""
+"""Loading the model from YAML and validating it against the JSON Schema (ФВ-1, ФВ-2)."""
 
 from __future__ import annotations
 
