@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import networkx as nx
 
 from agnoknot.model import Model
+from agnoknot.verify.report import TopologyWarning
 
 INCOMPATIBLE_WITH_PVST = {"rstp", "mstp"}
 
@@ -86,31 +87,33 @@ def spanning_tree(model: Model, w: int, G_w: nx.MultiGraph) -> SpanningTree:
     return tree
 
 
-def stp_warnings(model: Model, w: int, G_w: nx.MultiGraph, tree: SpanningTree) -> list[dict]:
+def stp_warnings(model: Model, w: int, G_w: nx.MultiGraph, tree: SpanningTree) -> list[TopologyWarning]:
     """Non-blocking STP findings: unexpected root, mixed protocol modes, blocked faster link."""
-    found: list[dict] = []
+    found: list[TopologyWarning] = []
     designated = {v for v, dev in model.devices.items() if w in dev.stp.root}
     dom = stp_domain(model, w, G_w)
     for r_w in tree.roots:
         comp = nx.node_connected_component(dom, r_w)
         if len(comp) > 1 and designated and r_w not in designated:
             expected = sorted(designated & comp) or sorted(designated)
-            found.append({
-                "kind": "stp_root",
-                "message": f"VLAN {w}: root bridge is {r_w}, expected {', '.join(expected)}",
-                "nodes": [r_w, *expected],
-            })
+            found.append(TopologyWarning(
+                "stp_root",
+                f"VLAN {w}: root bridge is {r_w}, expected {', '.join(expected)}",
+                nodes=(r_w, *expected),
+                vlan=w,
+            ))
 
     speeds = {k: d["speed"] for _, _, k, d in G_w.edges(keys=True, data=True)}
     for ring in rings(G_w):
         nodes = sorted(ring)
         modes = {model.devices[v].stp.mode for v in nodes if model.sigma(w, v)}
         if "pvst" in modes and modes & INCOMPATIBLE_WITH_PVST:
-            found.append({
-                "kind": "stp_mode",
-                "message": f"VLAN {w}: ring {'-'.join(nodes)} mixes STP modes {', '.join(sorted(modes))}",
-                "nodes": nodes,
-            })
+            found.append(TopologyWarning(
+                "stp_mode",
+                f"VLAN {w}: ring {'-'.join(nodes)} mixes STP modes {', '.join(sorted(modes))}",
+                nodes=tuple(nodes),
+                vlan=w,
+            ))
         keys = {k for _, _, k in ring.edges(keys=True)}
         active = keys & tree.T_w
         if not active:
@@ -118,10 +121,10 @@ def stp_warnings(model: Model, w: int, G_w: nx.MultiGraph, tree: SpanningTree) -
         slowest = min(speeds[k] for k in active)
         for k in sorted(keys & tree.blocked):
             if speeds[k] > slowest:
-                found.append({
-                    "kind": "stp_blocked_bandwidth",
-                    "message": f"VLAN {w}: blocked link {k} ({speeds[k]} Mb/s) is faster than an active one "
-                               f"({slowest} Mb/s)",
-                    "links": [k],
-                })
+                found.append(TopologyWarning(
+                    "stp_blocked_bandwidth",
+                    f"VLAN {w}: blocked link {k} ({speeds[k]} Mb/s) is faster than an active one ({slowest} Mb/s)",
+                    links=(k,),
+                    vlan=w,
+                ))
     return found

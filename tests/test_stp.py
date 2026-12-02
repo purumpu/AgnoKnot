@@ -137,8 +137,8 @@ def test_unexpected_root_warning(five_nodes_data):
     device(five_nodes_data, "v1")["stp"]["priority"] = 32768
     device(five_nodes_data, "v1")["stp"]["bridge_mac"] = "00:00:00:00:00:09"
     found = warnings_of(five_nodes_data)
-    assert [f["kind"] for f in found] == ["stp_root"]
-    assert "root bridge is v2, expected v1" in found[0]["message"]
+    assert [f.kind for f in found] == ["stp_root"]
+    assert "root bridge is v2, expected v1" in found[0].message
 
 
 def test_mixed_modes_warning(five_nodes_data):
@@ -146,8 +146,8 @@ def test_mixed_modes_warning(five_nodes_data):
     device(five_nodes_data, "v1")["stp"]["mode"] = "pvst"
     device(five_nodes_data, "v2")["stp"]["mode"] = "pvst"
     found = warnings_of(five_nodes_data)
-    assert [f["kind"] for f in found] == ["stp_mode"]
-    assert "pvst, rstp" in found[0]["message"]
+    assert [f.kind for f in found] == ["stp_mode"]
+    assert "pvst, rstp" in found[0].message
 
 
 def test_blocked_faster_link_warning(five_nodes_data):
@@ -155,5 +155,5 @@ def test_blocked_faster_link_warning(five_nodes_data):
     five_nodes_data["links"][3]["speed"] = 10000
     five_nodes_data["links"][3]["stp_cost"] = 20000
     found = warnings_of(five_nodes_data)
-    assert [f["kind"] for f in found] == ["stp_blocked_bandwidth"]
-    assert found[0]["links"] == ["v3:ether2--v4:ether2"]
+    assert [f.kind for f in found] == ["stp_blocked_bandwidth"]
+    assert found[0].links == ("v3:ether2--v4:ether2",)

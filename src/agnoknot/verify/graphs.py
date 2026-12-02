@@ -140,11 +140,9 @@ def address_owner(model: Model) -> dict[IPv4Address, str]:
 
 
 def h(model: Model, d: IPv4Network) -> tuple[dict[str, str | None], dict[str, IPv4Address]]:
-    """Next-hop function h_d by longest-prefix match over connected and static routes.
+    """Next-hop function h_d over connected and static routes.
 
-    Connected routes win over static ones of equal length; among equal static routes the
-    lowest next hop is taken, so that h_d stays a function. Returns h_d and the next hops
-    that do not belong to any node of the model.
+    Returns h_d and the next hops that do not belong to any node of the model.
     """
     owner = address_owner(model)
     connected: dict[str, list[IPv4Network]] = {v: [] for v in model.devices}
@@ -156,16 +154,17 @@ def h(model: Model, d: IPv4Network) -> tuple[dict[str, str | None], dict[str, IP
     h_d: dict[str, str | None] = {}
     unresolved: dict[str, IPv4Address] = {}
     for v in model.devices:
-        best = (-1, 1, None)
-        for net in connected[v]:
-            if d.subnet_of(net):
-                best = max(best, (net.prefixlen, 1, None), key=lambda t: t[:2])
+        # Rules: 1) the longest matching prefix wins; 2) at equal length a connected route
+        # beats a static one; 3) among equal static routes the lowest next hop is taken.
+        best_len = max((net.prefixlen for net in connected[v] if d.subnet_of(net)), default=-1)
+        next_hop = None
         for r in model.static_routes:
-            if r.device == v and d.subnet_of(r.prefix):
-                cand = (r.prefix.prefixlen, 0, r.next_hop)
-                if cand[:2] > best[:2] or (cand[:2] == best[:2] and best[2] is not None and r.next_hop < best[2]):
-                    best = cand
-        next_hop = best[2]
+            if r.device != v or not d.subnet_of(r.prefix) or r.prefix.prefixlen < best_len:
+                continue
+            if r.prefix.prefixlen > best_len:
+                best_len, next_hop = r.prefix.prefixlen, r.next_hop
+            elif next_hop is not None and r.next_hop < next_hop:
+                next_hop = r.next_hop
         if next_hop is None:
             h_d[v] = None
         elif next_hop in owner and owner[next_hop] != v:

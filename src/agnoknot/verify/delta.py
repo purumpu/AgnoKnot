@@ -59,21 +59,6 @@ class AttrChange:
             remove=raw.get("remove", False),
         )
 
-    def to_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        if self.kind in ("network", "services"):
-            out["section"] = self.kind
-        for key in ("device", "interface", "vlan", "route"):
-            if getattr(self, key) is not None:
-                out[key] = getattr(self, key)
-        if self.set:
-            out["set"] = self.set
-        if self.unset:
-            out["unset"] = self.unset
-        if self.remove:
-            out["remove"] = True
-        return out
-
 
 @dataclass
 class Delta:
@@ -91,16 +76,6 @@ class Delta:
             E_minus=list(raw.get("links_removed", [])),
             Phi=[AttrChange.from_dict(a) for a in raw.get("attributes", [])],
         )
-
-    def to_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        if self.E_plus:
-            out["links_added"] = self.E_plus
-        if self.E_minus:
-            out["links_removed"] = self.E_minus
-        if self.Phi:
-            out["attributes"] = [a.to_dict() for a in self.Phi]
-        return out
 
     def __bool__(self) -> bool:
         return bool(self.E_plus or self.E_minus or self.Phi)

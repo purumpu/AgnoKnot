@@ -1,7 +1,7 @@
 import json
 
 from agnoknot.model import parse_model
-from agnoknot.verify import AttrChange, Delta, preflight, valid
+from agnoknot.verify import AttrChange, Delta, preflight
 from helpers import interface
 
 
@@ -47,7 +47,7 @@ def test_all_violations_are_listed(five_nodes_data):
     ])
     report = preflight(parse_model(five_nodes_data), delta)
     assert report.failed() == {"C1", "C2", "C3", "C4"}
-    assert not valid(parse_model(five_nodes_data), delta)
+    assert not report.valid
 
 
 def test_unresolved_next_hop_warns(five_nodes_data):

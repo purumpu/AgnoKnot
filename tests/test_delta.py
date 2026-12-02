@@ -25,7 +25,6 @@ def test_load_delta(tmp_path):
     delta = load_delta(path)
     assert len(delta.E_plus) == 1 and len(delta.E_minus) == 1
     assert [a.kind for a in delta.Phi] == ["device", "interface", "vlan", "route", "network"]
-    assert Delta.from_dict(delta.to_dict()) == delta
 
 
 def test_delta_rejects_unknown_sections():

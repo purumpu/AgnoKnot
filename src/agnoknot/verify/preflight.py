@@ -44,10 +44,7 @@ def preflight(current: Model, delta: Delta | None = None) -> Report:
             "roots": tree.roots,
             "blocked": sorted(tree.blocked),
         }
-        report.warnings += [
-            TopologyWarning(f["kind"], f["message"], tuple(f.get("nodes", ())), tuple(f.get("links", ())), w)
-            for f in stp_warnings(target, w, G_w, tree)
-        ]
+        report.warnings += stp_warnings(target, w, G_w, tree)
 
     # e) forwarding graphs D'_d
     report.violations += c3(target)
@@ -68,6 +65,3 @@ def preflight(current: Model, delta: Delta | None = None) -> Report:
     # g) decision: report.valid
     return report
 
-
-def valid(current: Model, delta: Delta | None = None) -> bool:
-    return preflight(current, delta).valid
