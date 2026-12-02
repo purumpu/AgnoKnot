@@ -1,0 +1,65 @@
+{% set stp_modes = {"rstp": "rstp", "mstp": "mstp", "none": "none"} %}
+{% if stp.mode not in stp_modes %}
+{{ fail(hostname ~ ": STP mode " ~ stp.mode ~ " is not supported on RouterOS") }}
+{% endif %}
+/system identity set name={{ hostname | ros_value }}
+{% if switching %}
+/interface bridge add name=bridge1 vlan-filtering=yes protocol-mode={{ stp_modes[stp.mode] }}
+{%- if stp.priority != 32768 %} priority={{ stp.priority | hex }}{% endif %}
+
+{% endif %}
+{% for lag in lags %}
+/interface bonding add name={{ lag.name | ros_value }} mode=802.3ad slaves={{ lag.members | join(",") }}
+{% endfor %}
+{% for itf in interfaces if itf.mode != "svi" and (itf.description or not itf.enabled) %}
+/interface ethernet set [ find default-name={{ itf.name }} ]
+{%- if itf.description %} comment={{ itf.description | ros_value }}{% endif %}
+{%- if not itf.enabled %} disabled=yes{% endif %}
+
+{% endfor %}
+{% for itf in interfaces if itf.mode == "svi" %}
+/interface vlan add interface=bridge1 name={{ itf.name | ros_value }} vlan-id={{ itf.vlan }}
+{%- if itf.description %} comment={{ itf.description | ros_value }}{% endif %}
+{%- if not itf.enabled %} disabled=yes{% endif %}
+
+{% endfor %}
+{% for lag in lags %}
+{% if lag.mode == "trunk" %}
+/interface bridge port add bridge=bridge1 interface={{ lag.name | ros_value }} frame-types=admit-only-vlan-tagged
+{% else %}
+/interface bridge port add bridge=bridge1 interface={{ lag.name | ros_value }} pvid={{ lag.vlan }} frame-types=admit-only-untagged-and-priority-tagged
+{% endif %}
+{% endfor %}
+{% for itf in interfaces if itf.mode in ("access", "trunk") and not itf.lag %}
+{% if itf.mode == "trunk" %}
+/interface bridge port add bridge=bridge1 interface={{ itf.name }} frame-types=admit-only-vlan-tagged
+{% else %}
+/interface bridge port add bridge=bridge1 interface={{ itf.name }} pvid={{ itf.vlan }} frame-types=admit-only-untagged-and-priority-tagged
+{% endif %}
+{% endfor %}
+{% for vlan in vlans %}
+{% set tagged = (["bridge1"] if vlan.svi else []) + vlan.tagged %}
+/interface bridge vlan add bridge=bridge1 vlan-ids={{ vlan.id }}
+{%- if tagged %} tagged={{ tagged | join(",") }}{% endif %}
+{%- if vlan.untagged %} untagged={{ vlan.untagged | join(",") }}{% endif %}
+
+{% endfor %}
+{% for itf in interfaces if itf.ipv4 %}
+/ip address add address={{ itf.ipv4 }} interface={{ itf.name | ros_value }}
+{% endfor %}
+{% for route in routes %}
+/ip route add dst-address={{ route.prefix }} gateway={{ route.next_hop }}
+{% endfor %}
+{% if services.dns %}
+/ip dns set servers={{ services.dns | join(",") }}
+{% endif %}
+{% if services.ntp %}
+/system ntp client set enabled=yes servers={{ services.ntp | join(",") }}
+{% endif %}
+{% for server in services.syslog %}
+/system logging action add name=remote{{ loop.index }} target=remote remote={{ server }}
+/system logging add action=remote{{ loop.index }} topics=info
+{% endfor %}
+{% if services.banner %}
+/system note set note={{ services.banner | ros_value }} show-at-login=yes
+{% endif %}

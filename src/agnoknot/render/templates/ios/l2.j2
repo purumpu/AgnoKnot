@@ -1,0 +1,38 @@
+{# Switching part of the IOS configuration (IOL L2). #}
+{% set stp_modes = {"pvst": "pvst", "rstp": "rapid-pvst", "mstp": "mst"} %}
+
+{% macro spanning_tree() %}
+vtp mode transparent
+{% if stp.mode == "none" %}
+{% if vlans %}
+no spanning-tree vlan {{ vlans | map(attribute="id") | vlan_list }}
+{% endif %}
+{% else %}
+spanning-tree mode {{ stp_modes[stp.mode] }}
+spanning-tree extend system-id
+{% if stp.priority != 32768 %}
+{% if stp.mode == "mstp" %}
+spanning-tree mst 0 priority {{ stp.priority }}
+{% elif vlans %}
+spanning-tree vlan {{ vlans | map(attribute="id") | vlan_list }} priority {{ stp.priority }}
+{% endif %}
+{% endif %}
+{% endif %}
+!
+{% for vlan in vlans %}
+vlan {{ vlan.id }}
+ name {{ vlan.name }}
+!
+{% endfor %}
+{%- endmacro %}
+
+{% macro switchport(port) %}
+{% if port.mode == "access" %}
+ switchport access vlan {{ port.vlan }}
+ switchport mode access
+{% else %}
+ switchport trunk allowed vlan {{ port.vlans | vlan_list }}
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+{% endif %}
+{%- endmacro %}

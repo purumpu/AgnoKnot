@@ -1,0 +1,26 @@
+{# Linux nodes run FRR; the template produces frr.conf. #}
+{% if switching or lags %}
+{{ fail(hostname ~ ": VLANs, STP and aggregated channels are not supported on Linux (FRR)") }}
+{% endif %}
+frr defaults traditional
+hostname {{ hostname }}
+!
+{% for route in routes %}
+ip route {{ route.prefix }} {{ route.next_hop }}
+{% endfor %}
+!
+{% for itf in interfaces %}
+interface {{ itf.name }}
+{% if itf.description %}
+ description {{ itf.description }}
+{% endif %}
+{% if itf.ipv4 %}
+ ip address {{ itf.ipv4 }}
+{% endif %}
+{% if not itf.enabled %}
+ shutdown
+{% endif %}
+exit
+!
+{% endfor %}
+end

@@ -1,0 +1,54 @@
+{% import "ios/l2.j2" as l2 with context %}
+hostname {{ hostname }}
+!
+{% for server in services.dns %}
+ip name-server {{ server }}
+{% endfor %}
+{% if switching %}
+{{ l2.spanning_tree() -}}
+{% endif %}
+{% for lag in lags %}
+interface Port-channel{{ lag.number }}
+{{ l2.switchport(lag) -}}
+!
+{% endfor %}
+{% for itf in interfaces %}
+interface {{ itf.name }}
+{% if itf.description %}
+ description {{ itf.description }}
+{% endif %}
+{% if itf.mode in ("access", "trunk") %}
+{{ l2.switchport(itf) -}}
+{% elif itf.mode == "routed" and switching %}
+ no switchport
+{% endif %}
+{% if itf.ipv4 %}
+ ip address {{ itf.ipv4.ip }} {{ itf.ipv4 | netmask }}
+{% endif %}
+ {{ "no shutdown" if itf.enabled else "shutdown" }}
+{% if itf.lag %}
+ channel-group {{ (lags | selectattr("name", "equalto", itf.lag) | first).number }} mode active
+{% endif %}
+!
+{% endfor %}
+{% for route in routes %}
+ip route {{ route.prefix.network_address }} {{ route.prefix | netmask }} {{ route.next_hop }}
+{% endfor %}
+{% if services.ssh.timeout is defined %}
+ip ssh time-out {{ services.ssh.timeout }}
+{% endif %}
+{% if services.ssh.version is defined %}
+ip ssh version {{ services.ssh.version }}
+{% endif %}
+!
+{% for server in services.syslog %}
+logging host {{ server }}
+{% endfor %}
+{% if services.banner %}
+banner motd ^C{{ services.banner }}^C
+{% endif %}
+!
+{% for server in services.ntp %}
+ntp server {{ server }}
+{% endfor %}
+end
