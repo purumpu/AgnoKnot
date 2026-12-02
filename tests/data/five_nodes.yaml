@@ -1,0 +1,63 @@
+# Five-node example from subsection 4.5 of the report.
+network:
+  name: example-4-5
+  control_node: v1
+
+services:
+  ntp: [10.255.0.10]
+
+vlans:
+  - {id: 10, name: users, stp: true}
+
+devices:
+  - name: v1
+    platform: ios
+    role: core
+    mgmt_ip: 10.255.0.11
+    stp: {mode: mstp, priority: 4096, bridge_mac: "00:00:00:00:00:01", root: [10]}
+    interfaces:
+      - {name: Ethernet0/1, mode: trunk, vlans: [10]}
+      - {name: Ethernet0/2, mode: trunk, vlans: [10]}
+      - {name: Vlan10, mode: svi, vlan: 10, ipv4: 10.0.10.1/24}
+  - name: v2
+    platform: ios
+    role: core
+    mgmt_ip: 10.255.0.12
+    stp: {mode: mstp, priority: 32768, bridge_mac: "00:00:00:00:00:02"}
+    interfaces:
+      - {name: Ethernet0/1, mode: trunk, vlans: [10]}
+      - {name: Ethernet0/2, mode: trunk, vlans: [10]}
+  - name: v3
+    platform: routeros
+    role: distribution
+    mgmt_ip: 10.255.0.13
+    stp: {mode: rstp, priority: 32768, bridge_mac: "00:00:00:00:00:03"}
+    interfaces:
+      - {name: ether1, mode: trunk, vlans: [10]}
+      - {name: ether2, mode: trunk, vlans: [10]}
+  - name: v4
+    platform: routeros
+    role: distribution
+    mgmt_ip: 10.255.0.14
+    stp: {mode: rstp, priority: 32768, bridge_mac: "00:00:00:00:00:04"}
+    interfaces:
+      - {name: ether1, mode: trunk, vlans: [10]}
+      - {name: ether2, mode: trunk, vlans: [10]}
+      - {name: ether3, mode: access, vlan: 10}
+  - name: v5
+    platform: linux
+    role: server
+    mgmt_ip: 10.255.0.15
+    interfaces:
+      - {name: eth1, mode: routed, ipv4: 10.0.10.5/24}
+      - {name: lo, mode: routed, ipv4: 10.0.50.1/24}
+
+links:
+  - {a: "v1:Ethernet0/1", b: "v2:Ethernet0/1"}
+  - {a: "v1:Ethernet0/2", b: "v3:ether1"}
+  - {a: "v2:Ethernet0/2", b: "v4:ether1"}
+  - {a: "v3:ether2", b: "v4:ether2"}
+  - {a: "v4:ether3", b: "v5:eth1"}
+
+static_routes:
+  - {device: v1, prefix: 10.0.50.0/24, next_hop: 10.0.10.5}

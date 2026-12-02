@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agnoknot/model.schema.json",
+  "title": "AgnoKnot network model",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["network", "devices"],
+  "properties": {
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "control_node"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "control_node": {"$ref": "#/$defs/name"}
+      }
+    },
+    "services": {"$ref": "#/$defs/services"},
+    "devices": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/device"}
+    },
+    "links": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/link"}
+    },
+    "vlans": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/vlan"}
+    },
+    "static_routes": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/static_route"}
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+    },
+    "ifname": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*$"
+    },
+    "endpoint": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_./-]*$"
+    },
+    "vlan_id": {"type": "integer", "minimum": 1, "maximum": 4094},
+    "ipv4": {"type": "string", "format": "ipv4"},
+    "ipv4_cidr": {
+      "type": "string",
+      "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}/(\\d|[12]\\d|3[0-2])$"
+    },
+    "services": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ntp": {"type": "array", "items": {"$ref": "#/$defs/ipv4"}},
+        "dns": {"type": "array", "items": {"$ref": "#/$defs/ipv4"}},
+        "syslog": {"type": "array", "items": {"$ref": "#/$defs/ipv4"}},
+        "banner": {"type": "string"},
+        "ssh": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "version": {"enum": [2]},
+            "timeout": {"type": "integer", "minimum": 1}
+          }
+        }
+      }
+    },
+    "stp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": {"enum": ["pvst", "rstp", "mstp", "none"]},
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 61440,
+          "multipleOf": 4096
+        },
+        "bridge_mac": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$"
+        },
+        "root": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/vlan_id"}
+        }
+      }
+    },
+    "interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "mode"],
+      "properties": {
+        "name": {"$ref": "#/$defs/ifname"},
+        "description": {"type": "string"},
+        "enabled": {"type": "boolean"},
+        "mode": {"enum": ["access", "trunk", "routed", "svi"]},
+        "vlan": {"$ref": "#/$defs/vlan_id"},
+        "vlans": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/vlan_id"}
+        },
+        "ipv4": {"$ref": "#/$defs/ipv4_cidr"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"mode": {"const": "access"}}},
+          "then": {"required": ["vlan"], "not": {"anyOf": [{"required": ["vlans"]}, {"required": ["ipv4"]}]}}
+        },
+        {
+          "if": {"properties": {"mode": {"const": "trunk"}}},
+          "then": {"required": ["vlans"], "not": {"anyOf": [{"required": ["vlan"]}, {"required": ["ipv4"]}]}}
+        },
+        {
+          "if": {"properties": {"mode": {"const": "routed"}}},
+          "then": {"not": {"anyOf": [{"required": ["vlan"]}, {"required": ["vlans"]}]}}
+        },
+        {
+          "if": {"properties": {"mode": {"const": "svi"}}},
+          "then": {"required": ["vlan", "ipv4"], "not": {"required": ["vlans"]}}
+        }
+      ]
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "platform", "role"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "platform": {"enum": ["ios", "routeros", "linux"]},
+        "role": {"enum": ["core", "distribution", "access", "edge", "server", "wan"]},
+        "mgmt_ip": {"$ref": "#/$defs/ipv4"},
+        "stp": {"$ref": "#/$defs/stp"},
+        "interfaces": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/interface"}
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["a", "b"],
+      "properties": {
+        "a": {"$ref": "#/$defs/endpoint"},
+        "b": {"$ref": "#/$defs/endpoint"},
+        "lag": {"$ref": "#/$defs/name"},
+        "speed": {"type": "integer", "minimum": 1},
+        "stp_cost": {"type": "integer", "minimum": 1, "maximum": 200000000}
+      }
+    },
+    "vlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": {"$ref": "#/$defs/vlan_id"},
+        "name": {"type": "string", "minLength": 1},
+        "stp": {"type": "boolean"}
+      }
+    },
+    "static_route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device", "prefix", "next_hop"],
+      "properties": {
+        "device": {"$ref": "#/$defs/name"},
+        "prefix": {"$ref": "#/$defs/ipv4_cidr"},
+        "next_hop": {"$ref": "#/$defs/ipv4"}
+      }
+    }
+  }
+}
