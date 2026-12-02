@@ -3,6 +3,9 @@ hostname {{ hostname }}
 !
 {% for server in services.dns %}
 ip name-server {{ server }}
+{% if loop.last %}
+!
+{% endif %}
 {% endfor %}
 {% if switching %}
 {{ l2.spanning_tree() -}}
