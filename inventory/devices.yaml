@@ -1,9 +1,10 @@
-# Ethernet0/0 (IOL), ether1 (CHR) and eth0 (Linux) are reserved for out-of-band management.
+# Management interfaces (Ethernet0/0 on IOL, ether1 on CHR, eth0 on Linux) are out of band
+# and are not rendered into device configurations.
 devices:
   - name: core1
     platform: ios
     role: core
-    mgmt_ip: 10.255.0.11
+    management: {interface: Ethernet0/0, ipv4: 10.255.0.11/24, netmiko: cisco_ios, napalm: ios}
     interfaces:
       - {name: Ethernet0/1, mode: routed, ipv4: 10.0.0.1/30, description: core2}
       - {name: Ethernet0/2, mode: routed, ipv4: 10.0.10.1/24, description: gateway VLAN 10}
@@ -11,7 +12,7 @@ devices:
   - name: core2
     platform: ios
     role: core
-    mgmt_ip: 10.255.0.12
+    management: {interface: Ethernet0/0, ipv4: 10.255.0.12/24, netmiko: cisco_ios, napalm: ios}
     interfaces:
       - {name: Ethernet0/1, mode: routed, ipv4: 10.0.0.2/30, description: core1}
       - {name: Ethernet0/2, mode: routed, ipv4: 10.0.20.1/24, description: gateway VLAN 20}
@@ -20,7 +21,7 @@ devices:
   - name: sw1
     platform: ios
     role: distribution
-    mgmt_ip: 10.255.0.21
+    management: {interface: Ethernet0/0, ipv4: 10.255.0.21/24, netmiko: cisco_ios, napalm: ios}
     stp: {mode: mstp, priority: 4096, root: [10, 20]}
     interfaces:
       - {name: Ethernet0/1, mode: access, vlan: 10, description: core1}
@@ -31,7 +32,7 @@ devices:
   - name: sw2
     platform: ios
     role: distribution
-    mgmt_ip: 10.255.0.22
+    management: {interface: Ethernet0/0, ipv4: 10.255.0.22/24, netmiko: cisco_ios, napalm: ios}
     stp: {mode: mstp, priority: 8192}
     interfaces:
       - {name: Ethernet0/1, mode: access, vlan: 20, description: core2}
@@ -42,7 +43,7 @@ devices:
   - name: dist1
     platform: routeros
     role: distribution
-    mgmt_ip: 10.255.0.31
+    management: {interface: ether1, ipv4: 10.255.0.31/24, netmiko: mikrotik_routeros, napalm: ros}
     stp: {mode: rstp, priority: 32768}
     interfaces:
       - {name: ether2, mode: trunk, vlans: [10, 20], description: sw1}
@@ -53,7 +54,7 @@ devices:
   - name: br1
     platform: routeros
     role: edge
-    mgmt_ip: 10.255.0.32
+    management: {interface: ether1, ipv4: 10.255.0.32/24, netmiko: mikrotik_routeros, napalm: ros}
     interfaces:
       - {name: ether2, mode: routed, ipv4: 172.16.0.6/30, description: wan1}
       - {name: ether3, mode: routed, ipv4: 10.0.50.1/24, description: branch LAN}
@@ -61,14 +62,14 @@ devices:
   - name: srv1
     platform: linux
     role: server
-    mgmt_ip: 10.255.0.41
+    management: {interface: eth0, ipv4: 10.255.0.41/24, netmiko: linux}
     interfaces:
       - {name: eth1, mode: routed, ipv4: 10.0.10.10/24}
 
   - name: vpn1
     platform: linux
     role: edge
-    mgmt_ip: 10.255.0.42
+    management: {interface: eth0, ipv4: 10.255.0.42/24, netmiko: linux}
     interfaces:
       - {name: eth1, mode: routed, ipv4: 10.0.1.2/30, description: core2}
       - {name: eth2, mode: routed, ipv4: 172.16.0.1/30, description: wan1}
@@ -76,7 +77,7 @@ devices:
   - name: wan1
     platform: linux
     role: wan
-    mgmt_ip: 10.255.0.43
+    management: {interface: eth0, ipv4: 10.255.0.43/24, netmiko: linux}
     interfaces:
       - {name: eth1, mode: routed, ipv4: 172.16.0.2/30, description: vpn1}
       - {name: eth2, mode: routed, ipv4: 172.16.0.5/30, description: br1}

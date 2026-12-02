@@ -130,15 +130,43 @@
         }
       ]
     },
+    "management": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["interface", "ipv4", "netmiko"],
+      "properties": {
+        "interface": {"$ref": "#/$defs/ifname"},
+        "ipv4": {"$ref": "#/$defs/ipv4_cidr"},
+        "netmiko": {"enum": ["cisco_ios", "mikrotik_routeros", "linux"]},
+        "napalm": {"enum": ["ios", "ros"]}
+      }
+    },
     "device": {
       "type": "object",
       "additionalProperties": false,
       "required": ["name", "platform", "role"],
+      "allOf": [
+        {
+          "if": {"properties": {"platform": {"const": "ios"}}},
+          "then": {"properties": {"management": {"properties": {
+            "netmiko": {"const": "cisco_ios"}, "napalm": {"const": "ios"}}}}}
+        },
+        {
+          "if": {"properties": {"platform": {"const": "routeros"}}},
+          "then": {"properties": {"management": {"properties": {
+            "netmiko": {"const": "mikrotik_routeros"}, "napalm": {"const": "ros"}}}}}
+        },
+        {
+          "if": {"properties": {"platform": {"const": "linux"}}},
+          "then": {"properties": {"management": {
+            "properties": {"netmiko": {"const": "linux"}}, "not": {"required": ["napalm"]}}}}
+        }
+      ],
       "properties": {
         "name": {"$ref": "#/$defs/name"},
         "platform": {"enum": ["ios", "routeros", "linux"]},
         "role": {"enum": ["core", "distribution", "access", "edge", "server", "wan"]},
-        "mgmt_ip": {"$ref": "#/$defs/ipv4"},
+        "management": {"$ref": "#/$defs/management"},
         "stp": {"$ref": "#/$defs/stp"},
         "interfaces": {
           "type": "array",

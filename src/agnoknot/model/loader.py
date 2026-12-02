@@ -19,6 +19,7 @@ from agnoknot.model.types import (
     Endpoint,
     Interface,
     Link,
+    Management,
     Model,
     StaticRoute,
     Stp,
@@ -81,6 +82,18 @@ def load_model(path: str | Path, check_addresses: bool = True) -> Model:
     return parse_model(read_yaml(path), check_addresses)
 
 
+def _management(d: dict[str, Any], parse) -> Management | None:
+    m = d.get("management")
+    if m is None:
+        return None
+    return Management(
+        interface=m["interface"],
+        ipv4=parse(IPv4Interface, m["ipv4"], f"{d['name']}:management"),
+        netmiko=m["netmiko"],
+        napalm=m.get("napalm"),
+    )
+
+
 def _build(data: dict[str, Any]) -> Model:
     issues: list[Issue] = []
 
@@ -110,7 +123,7 @@ def _build(data: dict[str, Any]) -> Model:
             name=d["name"],
             platform=d["platform"],
             role=d["role"],
-            mgmt_ip=IPv4Address(d["mgmt_ip"]) if "mgmt_ip" in d else None,
+            management=_management(d, parse),
             stp=Stp(
                 mode=stp.get("mode", "none"),
                 priority=stp.get("priority", DEFAULT_STP_PRIORITY),

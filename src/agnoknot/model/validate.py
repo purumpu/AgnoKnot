@@ -49,6 +49,9 @@ def check_identifiers(data: dict[str, Any]) -> list[Issue]:
         for name in _duplicates(ifnames):
             issues.append(Issue("duplicate", f"interface {name!r} is not unique", where))
         ports.update(Endpoint(dev["name"], n) for n in ifnames)
+        mgmt_if = dev.get("management", {}).get("interface")
+        if mgmt_if in ifnames:
+            issues.append(Issue("reference", f"management interface {mgmt_if} is also a data interface", where))
         for itf in dev.get("interfaces", []):
             used = ([itf["vlan"]] if "vlan" in itf else []) + list(itf.get("vlans", []))
             for vid in sorted(set(used) - known_vlans):
@@ -103,8 +106,11 @@ def address_conflicts(model: Model) -> list[Issue]:
 
     mgmt: dict[IPv4Address, list[str]] = defaultdict(list)
     for dev in model.devices.values():
-        if dev.mgmt_ip is not None:
-            mgmt[dev.mgmt_ip].append(dev.name)
+        if dev.management is None:
+            continue
+        mgmt[dev.management.ipv4.ip].append(dev.name)
+        if not _host_address(dev.management.ipv4):
+            issues.append(Issue("address", f"{dev.management.ipv4} is not a host address", f"{dev.name}:management"))
     for ip, names in sorted(mgmt.items()):
         if len(names) > 1:
             issues.append(Issue("address", f"management address {ip} is shared by {', '.join(names)}", "devices"))

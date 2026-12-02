@@ -62,11 +62,21 @@ class Interface:
 
 
 @dataclass(frozen=True)
+class Management:
+    """Out-of-band access to a device; not part of the rendered configuration."""
+
+    interface: str
+    ipv4: IPv4Interface
+    netmiko: str
+    napalm: str | None = None
+
+
+@dataclass(frozen=True)
 class Device:
     name: str
     platform: str
     role: str
-    mgmt_ip: IPv4Address | None = None
+    management: Management | None = None
     stp: Stp = Stp()
     interfaces: dict[str, Interface] = field(default_factory=dict)
 

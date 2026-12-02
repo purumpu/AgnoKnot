@@ -13,7 +13,7 @@ devices:
   - name: v1
     platform: ios
     role: core
-    mgmt_ip: 10.255.0.11
+    management: {interface: Ethernet0/0, ipv4: 10.255.0.11/24, netmiko: cisco_ios, napalm: ios}
     stp: {mode: mstp, priority: 4096, bridge_mac: "00:00:00:00:00:01", root: [10]}
     interfaces:
       - {name: Ethernet0/1, mode: trunk, vlans: [10]}
@@ -22,7 +22,7 @@ devices:
   - name: v2
     platform: ios
     role: core
-    mgmt_ip: 10.255.0.12
+    management: {interface: Ethernet0/0, ipv4: 10.255.0.12/24, netmiko: cisco_ios, napalm: ios}
     stp: {mode: mstp, priority: 32768, bridge_mac: "00:00:00:00:00:02"}
     interfaces:
       - {name: Ethernet0/1, mode: trunk, vlans: [10]}
@@ -30,7 +30,7 @@ devices:
   - name: v3
     platform: routeros
     role: distribution
-    mgmt_ip: 10.255.0.13
+    management: {interface: ether5, ipv4: 10.255.0.13/24, netmiko: mikrotik_routeros, napalm: ros}
     stp: {mode: rstp, priority: 32768, bridge_mac: "00:00:00:00:00:03"}
     interfaces:
       - {name: ether1, mode: trunk, vlans: [10]}
@@ -38,7 +38,7 @@ devices:
   - name: v4
     platform: routeros
     role: distribution
-    mgmt_ip: 10.255.0.14
+    management: {interface: ether5, ipv4: 10.255.0.14/24, netmiko: mikrotik_routeros, napalm: ros}
     stp: {mode: rstp, priority: 32768, bridge_mac: "00:00:00:00:00:04"}
     interfaces:
       - {name: ether1, mode: trunk, vlans: [10]}
@@ -47,7 +47,7 @@ devices:
   - name: v5
     platform: linux
     role: server
-    mgmt_ip: 10.255.0.15
+    management: {interface: eth0, ipv4: 10.255.0.15/24, netmiko: linux}
     interfaces:
       - {name: eth1, mode: routed, ipv4: 10.0.10.5/24}
       - {name: lo, mode: routed, ipv4: 10.0.50.1/24}

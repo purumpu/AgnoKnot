@@ -3,7 +3,7 @@ from ipaddress import IPv4Interface, IPv4Network
 import pytest
 import yaml
 
-from agnoknot.model import Endpoint, ModelError, load_model, parse_model, read_yaml
+from agnoknot.model import Endpoint, Management, ModelError, load_model, parse_model, read_yaml
 from helpers import device, interface
 
 
@@ -73,7 +73,10 @@ def test_directory_rejects_repeated_section(tmp_path, five_nodes_data):
     [
         (lambda d: d["devices"][0].pop("platform"), "'platform' is a required property"),
         (lambda d: d["devices"][0].update(platform="junos"), "'junos' is not one of"),
-        (lambda d: d["devices"][0].update(mgmt_ip="10.255.0"), "is not a 'ipv4'"),
+        (lambda d: d["devices"][0]["management"].update(ipv4="10.255.0.11"), "does not match"),
+        (lambda d: d["devices"][0]["management"].pop("netmiko"), "'netmiko' is a required property"),
+        (lambda d: d["devices"][0]["management"].update(netmiko="linux"), "'cisco_ios' was expected"),
+        (lambda d: device(d, "v5")["management"].update(napalm="ios"), "should not be valid"),
         (lambda d: d["devices"][0]["stp"].update(priority=1000), "multiple of 4096"),
         (lambda d: d["vlans"][0].update(id=5000), "5000 is greater than"),
         (lambda d: d["links"][0].update(a="v1"), "does not match"),
@@ -152,10 +155,34 @@ def test_duplicate_interface_address(five_nodes_data):
 
 def test_duplicate_management_address(five_nodes_data):
     """ФВ-2: management addresses are unique."""
-    device(five_nodes_data, "v2")["mgmt_ip"] = "10.255.0.11"
+    device(five_nodes_data, "v2")["management"]["ipv4"] = "10.255.0.11/24"
     with pytest.raises(ModelError) as exc:
         parse_model(five_nodes_data)
     assert "management address 10.255.0.11 is shared by v1, v2" in messages(exc.value)
+
+
+def test_management_block_loaded(five_nodes_path):
+    """ФВ-1: management interface, address and connection drivers are part of the model."""
+    m = load_model(five_nodes_path)
+    assert m.devices["v3"].management == Management("ether5", IPv4Interface("10.255.0.13/24"),
+                                                    "mikrotik_routeros", "ros")
+    assert m.devices["v5"].management.napalm is None
+
+
+def test_management_interface_is_not_a_data_interface(five_nodes_data):
+    """ФВ-2: the management interface is not listed among data interfaces."""
+    device(five_nodes_data, "v5")["management"]["interface"] = "eth1"
+    with pytest.raises(ModelError) as exc:
+        parse_model(five_nodes_data)
+    assert "management interface eth1 is also a data interface" in messages(exc.value)
+
+
+def test_management_address_is_host_address(five_nodes_data):
+    """ФВ-2: the management address is a host address of its subnet."""
+    device(five_nodes_data, "v5")["management"]["ipv4"] = "10.255.0.0/24"
+    with pytest.raises(ModelError) as exc:
+        parse_model(five_nodes_data)
+    assert "10.255.0.0/24 is not a host address" in messages(exc.value)
 
 
 @pytest.mark.parametrize("addr", ["10.0.10.0/24", "10.0.10.255/24"])

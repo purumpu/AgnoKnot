@@ -30,7 +30,10 @@ def test_lab_composition(lab):
         ("linux", "edge"): 1,
         ("linux", "wan"): 1,
     }
-    assert all(d.mgmt_ip in ip_network("10.255.0.0/24") for d in lab.devices.values())
+    assert all(d.management.ipv4.ip in ip_network("10.255.0.0/24") for d in lab.devices.values())
+    assert {d.platform: d.management.netmiko for d in lab.devices.values()} == {
+        "ios": "cisco_ios", "routeros": "mikrotik_routeros", "linux": "linux",
+    }
 
 
 def test_lab_passes_verification(lab):
