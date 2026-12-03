@@ -101,6 +101,32 @@ def test_routeros_commands():
                          '/user ssh-keys add user=netops key="ssh-rsa AAAA netops"']
 
 
+def test_collected_configuration_has_no_secrets():
+    """Password hashes and key fingerprints are masked before a configuration is saved."""
+    text = "username netops privilege 15 secret 9 $9$hash\n ip ssh pubkey-chain\n  key-hash ssh-rsa 0A1B netops\n"
+    masked = lab_script("collect").mask(text)
+    assert "$9$hash" not in masked and "0A1B" not in masked
+    assert "key-hash ssh-rsa <masked> netops" in masked
+
+
+def test_collect_writes_one_file_per_device(tmp_path, monkeypatch):
+    """Every device gets <device>.cfg; a failed device is reported and makes the exit code 1."""
+    collect = lab_script("collect")
+    monkeypatch.setenv("NETOPS_KEY", "key-placeholder")
+
+    def fake(dev, key_file, out):
+        if dev.name == "br1":
+            return "FAIL br1"
+        (out / f"{dev.name}.cfg").write_text(collect.COMMAND[dev.platform])
+        return f"OK   {dev.name}"
+
+    monkeypatch.setattr(collect, "collect", fake)
+    assert collect.main([str(ROOT / "inventory"), str(tmp_path / "running")]) == 1
+    files = {p.stem for p in (tmp_path / "running").iterdir()}
+    assert files == set(load_model(ROOT / "inventory").devices) - {"br1"}
+    assert (tmp_path / "running" / "srv1.cfg").read_text() == "vtysh -c 'show running-config'"
+
+
 class FakeVault:
     """Answers the three Vault endpoints used by vault_init.py."""
 

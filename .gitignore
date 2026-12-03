@@ -8,4 +8,6 @@ htmlcov/
 
 # containerlab working directories and topology backups (device configs, certificates)
 lab/clab-*/
+# logs of lab runs and collected running configurations
+lab/logs/
 lab/.*.clab.yml.bak

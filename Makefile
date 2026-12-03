@@ -40,7 +40,7 @@ define provision
 endef
 
 .PHONY: lab-secrets lab-build lab-isolate lab-unisolate lab-up lab-provision lab-down lab-check \
-	lab-scale-up lab-scale-down secrets-present vault-data
+	lab-collect lab-scale-up lab-scale-down secrets-present vault-data
 
 lab-secrets:
 	lab/scripts/secrets.sh $(LAB_SECRETS)
@@ -92,6 +92,17 @@ lab-check:
 	  else echo "FAIL nftables table inet agnoknot_lab is not loaded"; fi; \
 	  docker exec clab-agnoknot-agnoknot python /opt/lab/check.py /work/inventory --vault 10.255.0.5; \
 	} 2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
+
+# Running configurations of all devices -> lab/logs/running/<device>.cfg (secrets masked).
+# Every run writes to its own directory in the system container, so no stale files are copied.
+lab-collect: secrets-present
+	@mkdir -p $(LOGS)/running; log=$(LOGS)/collect-$(STAMP).log; dir=/tmp/running-$(STAMP); \
+	export NETOPS_KEY="$$(cat $(LAB_SECRETS)/netops_key)"; \
+	{ docker exec -e NETOPS_KEY clab-agnoknot-agnoknot python /opt/lab/collect.py /work/inventory $$dir \
+		|| status=$$?; \
+	  docker cp clab-agnoknot-agnoknot:$$dir/. $(LOGS)/running/; \
+	  exit $${status:-0}; \
+	} 2>&1 | tee $$log || status=$$?; chown -R $(LAB_OWNER): $$log $(LOGS)/running; exit $${status:-0}
 
 lab-scale-up: secrets-present lab-isolate
 	@if [ -z "$(FORCE)" ] && [ -n "$$(docker ps -q --filter label=containerlab=agnoknot)" ]; then \
