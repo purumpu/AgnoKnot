@@ -1,0 +1,56 @@
+# Стенд
+
+Топологія як код для containerlab: робоча топологія (`agnoknot.clab.yml`, модель `inventory/`)
+і топологія масштабу (`agnoknot-scale.clab.yml`, модель `inventory-scale/`).
+Стенд ізольований від інтернету й від сервісів хоста (`nftables.nft`).
+
+## Образи
+
+| Вузли | Образ | Версія ОС |
+|---|---|---|
+| core1, core2 (IOL L3) | `vrnetlab/cisco_iol:26.02.01` | IOS XE 26.02.1 |
+| sw1, sw2 (IOL L2) | `vrnetlab/cisco_iol:L2-26.02.01` | IOS XE 26.02.1 |
+| dist1, br1 (CHR) | `mikrotik/chr:7.24.5` | RouterOS 7.24.5 |
+| srv1, vpn1, wan1, frr01…frr50 | `agnoknot/frr-ssh:10.4.1` (з `quay.io/frrouting/frr:10.4.1`) | FRR 10.4.1 |
+| vault | `hashicorp/vault:latest` | — |
+| agnoknot (система) | `agnoknot/system:0.1.0` (з `python:3.13-slim`) | — |
+
+Образи IOL і CHR мають бути вже завантажені. Назви образів задаються змінними на початку
+Makefile і в групах топології та перевизначаються змінними середовища.
+
+## Мережа керування
+
+| Топологія | IPv4 | IPv6 | Міст |
+|---|---|---|---|
+| робоча | 10.255.0.0/24 | fd00:255::/64 | br-agnoknot |
+| масштабу | 10.255.1.0/24 | fd00:255:1::/64 | br-agnoknot-sc |
+
+Vault — 10.255.0.5:8200, контейнер системи — 10.255.0.10. Інтерфейси керування
+(IOS Ethernet0/0, RouterOS ether1 у VRF mgmt, FRR eth0) не генеруються й не порівнюються.
+netem на обох WAN-лінках wan1 (eth1, eth2): `NETEM_DELAY`, `NETEM_JITTER`, `NETEM_LOSS`.
+
+## Облікові дані
+
+Лише в `~/.agnoknot-lab` (каталог 700, файли 600), поза репозиторієм:
+`lab.env` (початковий вхід образів IOL і CHR), `netops_password`, `netops_key[.pub]`,
+`vault-init.json` (ключ розпечатування й кореневий токен), `vault-data/`.
+`lab-up` створює на IOL і CHR користувача netops, FRR отримує його під час запуску з
+`netops_password` і `netops_key.pub`; облікові дані netops записуються у Vault
+(`secret/lab/devices`). Далі система працює лише під netops.
+
+## Порядок запуску
+
+```sh
+make lab-secrets          # один раз, без sudo: ключ, пароль netops, початковий вхід образів
+sudo make lab-build       # поки є інтернет: образи FRR і системи
+sudo make lab-up          # ізоляція, розгортання, netem, Vault, netops
+sudo make lab-check       # ізоляція і SSH на всіх вузлах -> lab/logs/check-*.log
+sudo make lab-down
+
+sudo make lab-scale-up    # не запускається, якщо працює робоча топологія (FORCE=1 — обійти)
+sudo make lab-scale-down
+sudo make lab-unisolate   # прибрати таблицю nftables
+```
+
+Журнали підготовки (`provision-*.log`) і перевірок (`check-*.log`) — у `lab/logs/`.
+Топологія масштабу генерується: `python lab/gen_scale.py`.

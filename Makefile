@@ -1,0 +1,93 @@
+# Lab of AgnoKnot. Targets that call docker, containerlab or nft run as root: sudo make <target>.
+# lab-secrets runs as the ordinary user. See lab/README.md for the order.
+
+IOL_L3_IMAGE ?= vrnetlab/cisco_iol:26.02.01
+IOL_L2_IMAGE ?= vrnetlab/cisco_iol:L2-26.02.01
+CHR_IMAGE    ?= mikrotik/chr:7.24.5
+FRR_IMAGE    ?= agnoknot/frr-ssh:10.4.1
+VAULT_IMAGE  ?= hashicorp/vault:latest
+SYSTEM_IMAGE ?= agnoknot/system:0.1.0
+
+NETEM_DELAY  ?= 40ms
+NETEM_JITTER ?= 5ms
+NETEM_LOSS   ?= 0.5
+
+LAB_OWNER   := $(or $(SUDO_USER),$(USER))
+LAB_SECRETS ?= $(shell getent passwd $(LAB_OWNER) | cut -d: -f6)/.agnoknot-lab
+export IOL_L3_IMAGE IOL_L2_IMAGE CHR_IMAGE FRR_IMAGE VAULT_IMAGE SYSTEM_IMAGE LAB_SECRETS
+
+SHELL       := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+
+TOPO       := lab/agnoknot.clab.yml
+SCALE_TOPO := lab/agnoknot-scale.clab.yml
+LOGS       := lab/logs
+VAULT_ADDR := http://10.255.0.5:8200
+STAMP       = $(shell date +%Y%m%d-%H%M%S)
+
+# Secrets go to docker exec through the environment of the docker client only.
+define provision
+	set -a; . $(LAB_SECRETS)/lab.env; set +a; \
+	export NETOPS_PASSWORD="$$(cat $(LAB_SECRETS)/netops_password)"; \
+	export NETOPS_KEY="$$(cat $(LAB_SECRETS)/netops_key)"; \
+	export NETOPS_PUBKEY="$$(cat $(LAB_SECRETS)/netops_key.pub)"; \
+	$(if $(3),export VAULT_TOKEN="$$(python3 -c 'import json; import sys; print(json.load(open(sys.argv[1]))["root_token"])' $(LAB_SECRETS)/vault-init.json)";) \
+	log=$(LOGS)/provision-$(2)-$(STAMP).log; \
+	docker exec -e LAB_INIT_USER -e LAB_INIT_PASSWORD -e NETOPS_PASSWORD -e NETOPS_KEY -e NETOPS_PUBKEY \
+		$(if $(3),-e VAULT_TOKEN) $(1) python /opt/lab/provision.py /work/inventory $(if $(3),,--no-vault) \
+		2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
+endef
+
+.PHONY: lab-secrets lab-build lab-isolate lab-unisolate lab-up lab-down lab-check lab-scale-up lab-scale-down \
+	secrets-present
+
+lab-secrets:
+	lab/scripts/secrets.sh $(LAB_SECRETS)
+
+secrets-present:
+	@for f in lab.env netops_password netops_key netops_key.pub; do \
+		test -s $(LAB_SECRETS)/$$f || { echo "missing $(LAB_SECRETS)/$$f: run 'make lab-secrets' first"; exit 1; }; \
+	done
+
+lab-build:
+	docker build -t $(FRR_IMAGE) lab/images/frr-ssh
+	docker build -t $(SYSTEM_IMAGE) -f lab/images/agnoknot/Dockerfile .
+
+lab-isolate:
+	nft -f lab/nftables.nft
+	@echo "nftables table inet agnoknot_lab loaded"
+
+lab-unisolate:
+	nft delete table inet agnoknot_lab || true
+
+lab-up: secrets-present lab-isolate
+	@mkdir -p $(LOGS)
+	containerlab deploy -t $(TOPO)
+	for itf in eth1 eth2; do \
+		containerlab tools netem set -n clab-agnoknot-wan1 -i $$itf \
+			--delay $(NETEM_DELAY) --jitter $(NETEM_JITTER) --loss $(NETEM_LOSS); \
+	done
+	python3 lab/scripts/vault_init.py $(VAULT_ADDR) $(LAB_SECRETS)
+	@$(call provision,clab-agnoknot-agnoknot,agnoknot,vault)
+
+lab-down:
+	containerlab destroy -t $(TOPO) --cleanup
+
+lab-check:
+	@mkdir -p $(LOGS); log=$(LOGS)/check-$(STAMP).log; \
+	{ echo "# lab-check $$(date -Is)"; \
+	  if nft list table inet agnoknot_lab >/dev/null 2>&1; then echo "PASS nftables table inet agnoknot_lab is loaded"; \
+	  else echo "FAIL nftables table inet agnoknot_lab is not loaded"; fi; \
+	  docker exec clab-agnoknot-agnoknot python /opt/lab/check.py /work/inventory --vault 10.255.0.5; \
+	} 2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
+
+lab-scale-up: secrets-present lab-isolate
+	@if [ -z "$(FORCE)" ] && [ -n "$$(docker ps -q --filter label=containerlab=agnoknot)" ]; then \
+		echo "The working topology is running: stop it with 'sudo make lab-down' or set FORCE=1."; exit 1; \
+	fi
+	@mkdir -p $(LOGS)
+	containerlab deploy -t $(SCALE_TOPO)
+	@$(call provision,clab-agnoknot-scale-agnoknot,scale,)
+
+lab-scale-down:
+	containerlab destroy -t $(SCALE_TOPO) --cleanup

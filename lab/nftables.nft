@@ -1,0 +1,35 @@
+#!/usr/sbin/nft -f
+# Isolation of the lab: traffic that enters from a lab bridge (br-agnoknot*) may reach only
+# the lab networks; the internet, other networks and services of the host are dropped.
+# The table runs before the Docker rules (priority filter - 10); a drop here is final.
+
+table inet agnoknot_lab
+delete table inet agnoknot_lab
+
+table inet agnoknot_lab {
+    set lab_v4 {
+        type ipv4_addr
+        flags interval
+        elements = { 10.255.0.0/16 }
+    }
+
+    set lab_v6 {
+        type ipv6_addr
+        flags interval
+        elements = { fd00:255::/32, fe80::/10 }
+    }
+
+    chain forward {
+        type filter hook forward priority filter - 10; policy accept;
+        iifname "br-agnoknot*" ip daddr @lab_v4 accept
+        iifname "br-agnoknot*" ip6 daddr @lab_v6 accept
+        iifname "br-agnoknot*" counter drop
+    }
+
+    chain input {
+        type filter hook input priority filter - 10; policy accept;
+        iifname "br-agnoknot*" ct state established,related accept
+        iifname "br-agnoknot*" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept
+        iifname "br-agnoknot*" counter drop
+    }
+}

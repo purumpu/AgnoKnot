@@ -5,3 +5,7 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# containerlab working directories and topology backups (device configs, certificates)
+lab/clab-*/
+lab/.*.clab.yml.bak

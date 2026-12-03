@@ -36,3 +36,7 @@ agnoknot diff running/ -d core1            # поточні конфігурац
 ```sh
 .venv/bin/pytest --cov=agnoknot
 ```
+
+## Стенд
+
+Топології containerlab, образи та порядок запуску — у [lab/README.md](lab/README.md).

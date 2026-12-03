@@ -37,6 +37,14 @@ def ssh_banner(host: str, timeout: float = 5) -> str:
         return f"error: {exc}"
 
 
+def resolves(name: str) -> bool:
+    try:
+        socket.getaddrinfo(name, 443)
+        return True
+    except OSError:
+        return False
+
+
 def gateway() -> str:
     for line in open("/proc/net/route"):
         fields = line.split()
@@ -48,13 +56,16 @@ def gateway() -> str:
 def main(argv: list[str]) -> int:
     from agnoknot.model import load_model
 
-    args = [a for a in argv if not a.startswith("--")]
-    model = load_model(args[0] if args else "/work/inventory")
-    vault = argv[argv.index("--vault") + 1] if "--vault" in argv else None
+    vault = None
+    if "--vault" in argv:
+        i = argv.index("--vault")
+        vault, argv = argv[i + 1], argv[:i] + argv[i + 2:]
+    model = load_model(argv[0] if argv else "/work/inventory")
     results: list[tuple[bool, str]] = []
 
     results.append((not ping(INTERNET_V4), f"IPv4 to the internet is blocked (ping {INTERNET_V4})"))
     results.append((not ping(INTERNET_V6), f"IPv6 to the internet is blocked (ping {INTERNET_V6})"))
+    results.append((not resolves("example.org"), "external names are not resolved (example.org)"))
     host = gateway()
     for port in (22, 53, 80, 443):
         results.append((not tcp_open(host, port), f"host service {host}:{port} is not reachable"))
