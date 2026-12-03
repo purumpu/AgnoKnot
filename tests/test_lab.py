@@ -2,19 +2,22 @@
 
 import importlib.util
 import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
 import yaml
 
 from agnoknot.model import load_model
+from agnoknot.verify import preflight
 
 ROOT = Path(__file__).parent.parent
-LABS = [("agnoknot.clab.yml", "inventory")]
+LABS = [("agnoknot.clab.yml", "inventory"), ("agnoknot-scale.clab.yml", "inventory-scale")]
 
 
 def lab_script(name: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "lab" / "scripts" / f"{name}.py")
+    path = ROOT / "lab" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path if path.exists() else ROOT / "lab" / "scripts" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -92,3 +95,19 @@ def test_routeros_commands():
     assert 'password="pw-placeholder"' in lines[0] and "/user set" in lines[0]
     assert lines[1:] == ["/user ssh-keys remove [find user=netops]",
                          '/user ssh-keys add user=netops key="ssh-rsa AAAA netops"']
+
+
+def test_scale_files_are_generated():
+    """ФВ-1: inventory-scale/ and the scale topology are exactly what lab/gen_scale.py produces."""
+    gen = lab_script("gen_scale")
+    for name, text in gen.model_files().items():
+        assert (ROOT / "inventory-scale" / name).read_text() == text, name
+    assert (ROOT / "lab" / "agnoknot-scale.clab.yml").read_text() == gen.clab_text()
+
+
+def test_scale_model_is_admitted():
+    """ФВ-5: the scale model has 50 FRR and 2 IOL nodes and passes C1-C4 for every prefix."""
+    model = load_model(ROOT / "inventory-scale")
+    assert Counter(d.platform for d in model.devices.values()) == {"linux": 50, "ios": 2}
+    report = preflight(model, full=True)
+    assert report.valid, report.to_text()
