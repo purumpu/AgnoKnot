@@ -50,8 +50,8 @@ def normalize(text: str, platform: str, management_interface: str | None = None)
     """Comparable lines of a configuration.
 
     Volatile lines are dropped and secrets masked; nested lines carry their parent section
-    ('interface Ethernet0/1 > ip address ...'); the management interface section is dropped;
-    RouterOS and Linux lines are sorted because their order does not matter.
+    ('interface Ethernet0/1 > ip address ...'); the management interface and the VRF it belongs to
+    are dropped; RouterOS and Linux lines are sorted because their order does not matter.
     """
     volatile = [re.compile(p) for p in VOLATILE[platform]]
     implicit = [re.compile(p) for p in IMPLICIT[platform]]
@@ -61,7 +61,8 @@ def normalize(text: str, platform: str, management_interface: str | None = None)
         lines = _nested_lines(text, volatile, implicit)
     lines = [mask_secrets(l) for l in lines]
     if management_interface:
-        lines = [l for l in lines if not _is_management(l, platform, management_interface)]
+        vrf = management_vrf(lines, platform, management_interface)
+        lines = [l for l in lines if not _is_management(l, platform, management_interface, vrf)]
     return sorted(lines) if SORTED[platform] else lines
 
 
@@ -116,7 +117,35 @@ def _routeros_lines(text: str, volatile) -> list[str]:
     return result
 
 
-def _is_management(line: str, platform: str, interface: str) -> bool:
+def management_vrf(lines: list[str], platform: str, interface: str) -> str | None:
+    """Name of the VRF the management interface is placed in, read from the configuration itself."""
+    for line in lines:
+        if platform == "routeros":
+            if section(line) == "/ip vrf" and re.search(rf"interfaces=(\S*,)?{re.escape(interface)}(,|\s|$)", line):
+                match = re.search(r"\bname=(\S+)", line)
+                if match:
+                    return match.group(1)
+        else:
+            match = re.fullmatch(rf"interface {re.escape(interface)}{SEPARATOR}(?:ip )?vrf (?:forwarding|member) (\S+)",
+                                 line)
+            if match:
+                return match.group(1)
+    return None
+
+
+def _is_management(line: str, platform: str, interface: str, vrf: str | None = None) -> bool:
     if platform == "routeros":
-        return bool(re.search(rf"(default-name|interface|name)={re.escape(interface)}(\s|$)", line))
-    return section(line) == f"interface {interface}"
+        if re.search(rf"(default-name|interface|name)={re.escape(interface)}(\s|$)", line):
+            return True
+        if vrf is None:
+            return False
+        name = re.escape(vrf)
+        if section(line) in ("/ip vrf", "/routing table") and re.search(rf"\bname={name}(\s|$)", line):
+            return True
+        return bool(re.search(rf"\b(vrf|routing-table)={name}(\s|$)", line))
+    if section(line) == f"interface {interface}":
+        return True
+    if vrf is None:
+        return False
+    name = re.escape(vrf)
+    return section(line) in (f"vrf definition {vrf}", f"vrf {vrf}") or bool(re.search(rf"\bvrf {name}(\s|$)", line))

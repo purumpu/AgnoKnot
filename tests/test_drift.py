@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agnoknot.drift import compare, mask_secrets, normalize, section
+from agnoknot.drift import compare, management_vrf, mask_secrets, normalize, section
 
 RUNNING = Path(__file__).parent / "data" / "running"
 GOLDEN = Path(__file__).parent / "golden"
@@ -115,3 +115,35 @@ def test_ios_order_is_kept_and_others_sorted():
 def test_section(line, name):
     """ФВ-13: every difference is attributed to a configuration section."""
     assert section(line) == name
+
+
+@pytest.mark.parametrize("sample, platform, mgmt, vrf", [
+    ("core1.cfg", "ios", "Ethernet0/0", "clab-mgmt"),
+    ("dist1.rsc", "routeros", "ether1", "mgmt"),
+    ("wan1.cfg", "linux", "eth0", None),
+])
+def test_management_vrf_is_read_from_configuration(sample, platform, mgmt, vrf):
+    """ФВ-12: the management VRF is found through the management interface, not by a fixed name."""
+    lines = normalize((RUNNING / sample).read_text(), platform)
+    assert management_vrf(lines, platform, mgmt) == vrf
+
+
+def test_management_vrf_lines_are_dropped_only_for_that_vrf():
+    """ФВ-12: lines of the management VRF are ignored; the same lines in another VRF are drift."""
+    ios = ("vrf definition clab-mgmt\n address-family ipv4\n exit-address-family\n"
+           "vrf definition blue\n address-family ipv4\n exit-address-family\n"
+           "interface Ethernet0/0\n vrf forwarding clab-mgmt\n"
+           "ip route vrf clab-mgmt 0.0.0.0 0.0.0.0 10.255.0.1\nip route vrf blue 0.0.0.0 0.0.0.0 10.0.0.1\n")
+    assert normalize(ios, "ios", "Ethernet0/0") == [
+        "vrf definition blue",
+        "vrf definition blue > address-family ipv4",
+        "vrf definition blue > exit-address-family",
+        "ip route vrf blue 0.0.0.0 0.0.0.0 10.0.0.1",
+    ]
+    ros = ("/ip vrf add interfaces=ether1 name=mgmt\n/ip vrf add interfaces=ether5 name=blue\n"
+           "/ip route add gateway=10.255.0.1 routing-table=mgmt\n/ip route add gateway=10.0.0.1 routing-table=blue\n"
+           "/ip service set ssh vrf=mgmt\n")
+    assert normalize(ros, "routeros", "ether1") == [
+        "/ip route add gateway=10.0.0.1 routing-table=blue",
+        "/ip vrf add interfaces=ether5 name=blue",
+    ]
