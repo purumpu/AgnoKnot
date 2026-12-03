@@ -169,6 +169,19 @@ def test_management_block_loaded(five_nodes_path):
     assert m.devices["v5"].management.napalm is None
 
 
+def test_device_ports_come_from_its_profile(five_nodes_data):
+    """A device takes the ports of its platform profile; the profile must exist and hold every physical port."""
+    five_nodes_data["profiles"] = {"iol": {"ports": ["Ethernet0/0", "Ethernet0/1", "Ethernet0/2", "Ethernet0/3"]}}
+    device(five_nodes_data, "v1")["profile"] = "iol"
+    assert parse_model(five_nodes_data).devices["v1"].ports[-1] == "Ethernet0/3"
+    five_nodes_data["profiles"]["iol"]["ports"].remove("Ethernet0/2")
+    device(five_nodes_data, "v2")["profile"] = "iol-l2"
+    with pytest.raises(ModelError) as err:
+        parse_model(five_nodes_data)
+    assert "interface Ethernet0/2 is not a port of profile iol" in str(err.value)
+    assert "undefined profile 'iol-l2'" in str(err.value)
+
+
 def test_management_vrf_users_and_domain(five_nodes_data):
     """The management VRF, the domain and the users without secrets are part of the model."""
     five_nodes_data["devices"][0]["management"]["vrf"] = "clab-mgmt"

@@ -16,6 +16,11 @@
       }
     },
     "services": {"$ref": "#/$defs/services"},
+    "profiles": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {"$ref": "#/$defs/profile"}
+    },
     "devices": {
       "type": "array",
       "minItems": 1,
@@ -144,6 +149,14 @@
         "vrf": {"$ref": "#/$defs/name"}
       }
     },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ports"],
+      "properties": {
+        "ports": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/ifname"}}
+      }
+    },
     "device": {
       "type": "object",
       "additionalProperties": false,
@@ -170,6 +183,7 @@
         "platform": {"enum": ["ios", "routeros", "linux"]},
         "role": {"enum": ["core", "distribution", "access", "edge", "server", "wan"]},
         "management": {"$ref": "#/$defs/management"},
+        "profile": {"$ref": "#/$defs/name"},
         "stp": {"$ref": "#/$defs/stp"},
         "interfaces": {
           "type": "array",

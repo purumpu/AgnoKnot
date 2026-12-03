@@ -70,19 +70,24 @@ def model_files() -> dict[str, str]:
                f"  ntp: [{SYSTEM_ADDRESS}]\n  dns: [{SYSTEM_ADDRESS}]\n  syslog: [{SYSTEM_ADDRESS}]\n"
                '  banner: "Authorized access only"\n  domain: lab\n  users: [netops]\n'
                "  ssh: {version: 2, timeout: 60}\n")
+    profiles = (head + "profiles:\n  iol-l3:\n"
+                "    ports: [Ethernet0/0, Ethernet0/1, Ethernet0/2, Ethernet0/3]\n")
     lines = [head + "devices:"]
     for name, interfaces in devices.items():
         if name in CORES:
             platform, role, mgmt = "ios", "core", "{interface: Ethernet0/0, ipv4: %s/24, netmiko: cisco_ios, napalm: ios, vrf: clab-mgmt}"
+            extra = ["    profile: iol-l3"]
         else:
             platform, role, mgmt = "linux", "edge", "{interface: eth0, ipv4: %s/24, netmiko: linux}"
-        lines += [f"  - name: {name}", f"    platform: {platform}", f"    role: {role}",
+            extra = []
+        lines += [f"  - name: {name}", f"    platform: {platform}", *extra, f"    role: {role}",
                   f"    management: {mgmt % mgmt_address(name)}", "    interfaces:"]
         lines += [f"      - {_flow(i)}" for i in interfaces]
     link_lines = [head + "links:"] + [f'  - {{a: "{a}", b: "{b}"}}' for a, b in links]
     route_lines = [head + "static_routes:"] + [f"  - {_flow(r)}" for r in routes]
     return {
         "network.yaml": network,
+        "profiles.yaml": profiles,
         "devices.yaml": "\n".join(lines) + "\n",
         "links.yaml": "\n".join(link_lines) + "\n",
         "routes.yaml": "\n".join(route_lines) + "\n",

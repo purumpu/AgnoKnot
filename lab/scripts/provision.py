@@ -1,9 +1,9 @@
 """Create the automation user netops on every lab device and store its credentials in Vault.
 
 Runs inside the system container: python /opt/lab/provision.py /work/inventory [--no-vault]
-IOS and RouterOS are reached with the initial account of the images; FRR images get netops at boot
-from mounted files, so for them only the login is checked. Afterwards every device is logged into
-as netops with the key. Secrets are read from the environment and never printed:
+A device where netops already logs in with the key is skipped. Otherwise IOS and RouterOS are reached
+with the initial account of the images; FRR images get netops at boot from mounted files, so for them
+only the login is checked. Afterwards every device is logged into as netops with the key. Secrets are read from the environment and never printed:
   LAB_INIT_USER, LAB_INIT_PASSWORD   initial account of IOL and CHR
   NETOPS_PASSWORD, NETOPS_KEY        password and private key of netops (public key: NETOPS_PUBKEY)
   VAULT_ADDR, VAULT_TOKEN            Vault server and token allowed to write secret/lab/devices
@@ -90,16 +90,26 @@ def login_with_key(dev, key_file: str) -> None:
 
 
 def provision(dev, env: dict[str, str], key_file: str) -> str:
+    """Log in as netops with the key; only if that fails, create netops through the initial account.
+
+    After the first deployment the initial account is gone, so a device where netops already
+    logs in is left alone.
+    """
     host = str(dev.management.ipv4.ip)
     if not wait_for_ssh(host):
         return f"FAIL {dev.name} {host}: no SSH after {BOOT_TIMEOUT} s"
+    try:
+        login_with_key(dev, key_file)
+        return f"OK   {dev.name} {host}: {USER} logs in with the key, nothing to do"
+    except Exception:  # not provisioned yet: go on with the initial account
+        pass
     try:
         if dev.platform in ("ios", "routeros"):
             create_user(dev, env)
         login_with_key(dev, key_file)
     except Exception as exc:  # report every device, do not stop on the first one
         return f"FAIL {dev.name} {host}: {type(exc).__name__}: {exc}"
-    return f"OK   {dev.name} {host}: {USER} logs in with the key"
+    return f"OK   {dev.name} {host}: {USER} created, logs in with the key"
 
 
 def store_in_vault(env: dict[str, str]) -> None:

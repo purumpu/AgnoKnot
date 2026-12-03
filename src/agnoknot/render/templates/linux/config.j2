@@ -23,4 +23,11 @@ interface {{ itf.name }}
 exit
 !
 {% endfor %}
+{% for port in unused_ports %}
+interface {{ port }}
+ description {{ unused_description }}
+ shutdown
+exit
+!
+{% endfor %}
 end

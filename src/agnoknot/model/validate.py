@@ -52,6 +52,15 @@ def check_identifiers(data: dict[str, Any]) -> list[Issue]:
         mgmt_if = dev.get("management", {}).get("interface")
         if mgmt_if in ifnames:
             issues.append(Issue("reference", f"management interface {mgmt_if} is also a data interface", where))
+        if "profile" in dev:
+            profile = data.get("profiles", {}).get(dev["profile"])
+            if profile is None:
+                issues.append(Issue("reference", f"undefined profile {dev['profile']!r}", where))
+            else:
+                physical = [i["name"] for i in dev.get("interfaces", []) if i["mode"] != "svi"]
+                for name in [n for n in physical + [mgmt_if] if n and n not in profile["ports"]]:
+                    issues.append(Issue("reference", f"interface {name} is not a port of profile {dev['profile']}",
+                                        where))
         for itf in dev.get("interfaces", []):
             used = ([itf["vlan"]] if "vlan" in itf else []) + list(itf.get("vlans", []))
             for vid in sorted(set(used) - known_vlans):

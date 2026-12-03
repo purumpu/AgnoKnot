@@ -10,5 +10,7 @@ services:
   syslog: [10.255.0.10]
   banner: "Authorized access only"
   domain: lab
-  users: [netops]   # passwords and keys are in Vault, secret/lab/devices
+  # Passwords and keys are in Vault, secret/lab/devices. The initial account admin of the IOL and CHR
+  # images is not part of the base configuration: deployment removes it once netops logs in with the key.
+  users: [netops]
   ssh: {version: 2, timeout: 60}

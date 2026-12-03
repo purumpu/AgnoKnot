@@ -111,6 +111,8 @@ def test_diff_round_trip(five_nodes_data):
     new["links"].append({"a": "v5:eth1", "b": "v1:Vlan10"})
     new["static_routes"] = [{"device": "v1", "prefix": "10.0.60.0/24", "next_hop": "10.0.10.5"}]
     new["network"]["control_node"] = "v2"
+    new["profiles"] = {"iol": {"ports": ["Ethernet0/0", "Ethernet0/1", "Ethernet0/2", "Ethernet0/3"]}}
+    device(new, "v1")["profile"] = "iol"
     new["devices"].append({"name": "v6", "platform": "linux", "role": "server",
                            "interfaces": [{"name": "eth0", "mode": "routed"}]})
 

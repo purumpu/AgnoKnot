@@ -1,0 +1,9 @@
+# Ports of the lab platforms. IOL has slots of four ports, and containerlab creates every slot
+# up to the highest used link, so a device may have ports outside the model: they are rendered
+# shut down with description "unused". CHR and FRR get only the ports of their links.
+profiles:
+  iol-l3:
+    ports: [Ethernet0/0, Ethernet0/1, Ethernet0/2, Ethernet0/3]
+  iol-l2:
+    ports: [Ethernet0/0, Ethernet0/1, Ethernet0/2, Ethernet0/3,
+            Ethernet1/0, Ethernet1/1, Ethernet1/2, Ethernet1/3]

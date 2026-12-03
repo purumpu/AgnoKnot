@@ -3,15 +3,14 @@
 {% set vrf = " vrf " ~ management_vrf if management_vrf else "" %}
 hostname {{ hostname }}
 !
+no ip domain lookup
 {% if services.domain %}
 ip domain name {{ services.domain }}
 {% endif %}
 {% for server in services.dns %}
 ip name-server{{ vrf }} {{ server }}
 {% endfor %}
-{% if services.domain or services.dns %}
 !
-{% endif %}
 {% if switching %}
 {{ l2.spanning_tree() -}}
 {% endif %}
@@ -43,6 +42,12 @@ interface {{ itf.name }}
 {% if itf.lag %}
  channel-group {{ (lags | selectattr("name", "equalto", itf.lag) | first).number }} mode active
 {% endif %}
+!
+{% endfor %}
+{% for port in unused_ports %}
+interface {{ port }}
+ description {{ unused_description }}
+ shutdown
 !
 {% endfor %}
 {% for route in routes %}

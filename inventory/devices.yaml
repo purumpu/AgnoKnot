@@ -4,6 +4,7 @@
 devices:
   - name: core1
     platform: ios
+    profile: iol-l3
     role: core
     management: {interface: Ethernet0/0, ipv4: 10.255.0.11/24, netmiko: cisco_ios, napalm: ios, vrf: clab-mgmt}
     interfaces:
@@ -12,6 +13,7 @@ devices:
 
   - name: core2
     platform: ios
+    profile: iol-l3
     role: core
     management: {interface: Ethernet0/0, ipv4: 10.255.0.12/24, netmiko: cisco_ios, napalm: ios, vrf: clab-mgmt}
     interfaces:
@@ -21,6 +23,7 @@ devices:
 
   - name: sw1
     platform: ios
+    profile: iol-l2
     role: distribution
     management: {interface: Ethernet0/0, ipv4: 10.255.0.21/24, netmiko: cisco_ios, napalm: ios, vrf: clab-mgmt}
     stp: {mode: mstp, priority: 4096, root: [10, 20]}
@@ -32,6 +35,7 @@ devices:
 
   - name: sw2
     platform: ios
+    profile: iol-l2
     role: distribution
     management: {interface: Ethernet0/0, ipv4: 10.255.0.22/24, netmiko: cisco_ios, napalm: ios, vrf: clab-mgmt}
     stp: {mode: mstp, priority: 8192}

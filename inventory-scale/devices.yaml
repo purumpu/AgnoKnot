@@ -2,6 +2,7 @@
 devices:
   - name: core1
     platform: ios
+    profile: iol-l3
     role: core
     management: {interface: Ethernet0/0, ipv4: 10.255.1.11/24, netmiko: cisco_ios, napalm: ios, vrf: clab-mgmt}
     interfaces:
@@ -9,6 +10,7 @@ devices:
       - {name: Ethernet0/2, mode: routed, ipv4: 10.100.0.5/30, description: frr01}
   - name: core2
     platform: ios
+    profile: iol-l3
     role: core
     management: {interface: Ethernet0/0, ipv4: 10.255.1.12/24, netmiko: cisco_ios, napalm: ios, vrf: clab-mgmt}
     interfaces:

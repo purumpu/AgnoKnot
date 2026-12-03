@@ -9,7 +9,8 @@ from typing import Any
 
 import yaml
 
-KINDS = ("network", "services", "device", "interface", "vlan", "route")
+SECTIONS = ("network", "services", "profiles")
+KINDS = (*SECTIONS, "device", "interface", "vlan", "route")
 
 
 class DeltaError(Exception):
@@ -21,7 +22,8 @@ class AttrChange:
     """One element of Phi.
 
     kind 'device', 'interface', 'vlan': create or update the object (keys in `unset` are dropped
-    first, then `set` is merged in), or delete it with `remove`; 'network', 'services': update the section;
+    first, then `set` is merged in), or delete it with `remove`; 'network', 'services', 'profiles': update
+    the section;
     'route': add or remove the static route given in `route`.
     """
 
@@ -44,7 +46,7 @@ class AttrChange:
             kind = "vlan"
         elif "device" in raw:
             kind = "device"
-        elif raw.get("section") in ("network", "services"):
+        elif raw.get("section") in SECTIONS:
             kind = raw["section"]
         else:
             raise DeltaError(f"cannot tell what attribute change {raw!r} targets")
@@ -130,7 +132,7 @@ def apply_delta(data: dict[str, Any], delta: Delta) -> dict[str, Any]:
         del links[idx]
 
     for change in delta.Phi:
-        if change.kind in ("network", "services"):
+        if change.kind in SECTIONS:
             section = target.setdefault(change.kind, {})
             for key in change.unset:
                 section.pop(key, None)
@@ -193,7 +195,7 @@ def diff(old: dict[str, Any], new: dict[str, Any]) -> Delta:
         if key not in old_links or old_links[key] != link:
             delta.E_plus.append(copy.deepcopy(link))
 
-    for section in ("network", "services"):
+    for section in SECTIONS:
         if old.get(section) != new.get(section):
             change = _object_change(section, old.get(section), new.get(section) or {}, {})
             if change:

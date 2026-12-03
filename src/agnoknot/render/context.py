@@ -10,6 +10,7 @@ from agnoknot.model import Device, Interface, Model
 SWITCHPORT = ("access", "trunk")
 # Passwords and keys are never in the model; deployment replaces this placeholder with values from Vault.
 SECRET = "<from-vault>"
+UNUSED = "unused"
 
 
 class RenderError(Exception):
@@ -28,6 +29,10 @@ def device_context(model: Model, name: str) -> dict[str, Any]:
         "platform": dev.platform,
         "role": dev.role,
         "interfaces": [_interface(itf, lag_of.get(itf.name)) for itf in dev.interfaces.values()],
+        # Ports of the profile outside the model and outside management are shut down and marked.
+        "unused_ports": [p for p in dev.ports if p not in dev.interfaces
+                         and not (dev.management and p == dev.management.interface)],
+        "unused_description": UNUSED,
         "lags": _lags(dev, lag_of),
         "vlans": vlans,
         "switching": bool(vlans) or dev.stp.enabled,

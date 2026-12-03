@@ -21,6 +21,12 @@ def test_every_device_has_reference(configs):
     assert sorted(p.stem for p in GOLDEN.glob("*.cfg")) == sorted(configs)
 
 
+def test_initial_account_is_not_rendered(configs):
+    """Only the users of the model are rendered; the initial account admin of the images is not."""
+    for text in configs.values():
+        assert "admin" not in text
+
+
 @pytest.mark.parametrize("name", sorted(p.stem for p in GOLDEN.glob("*.cfg")))
 def test_matches_reference(configs, name):
     """IOS L3/L2, RouterOS 7 and FRR configurations are generated exactly as reviewed."""

@@ -164,6 +164,7 @@ def _build(data: dict[str, Any]) -> Model:
                 root=frozenset(stp.get("root", [])),
             ),
             interfaces=interfaces,
+            ports=tuple(data.get("profiles", {}).get(d.get("profile"), {}).get("ports", [])),
         )
 
     links = [

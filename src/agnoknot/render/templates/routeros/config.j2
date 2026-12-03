@@ -17,6 +17,9 @@
 {%- if not itf.enabled %} disabled=yes{% endif %}
 
 {% endfor %}
+{% for port in unused_ports %}
+/interface ethernet set [ find default-name={{ port }} ] comment={{ unused_description | ros_value }} disabled=yes
+{% endfor %}
 {% for itf in interfaces if itf.mode == "svi" %}
 /interface vlan add interface=bridge1 name={{ itf.name | ros_value }} vlan-id={{ itf.vlan }}
 {%- if itf.description %} comment={{ itf.description | ros_value }}{% endif %}

@@ -59,6 +59,16 @@ def test_ios_shutdown_is_drift():
     assert compare(current, intended, "ios", "core1", "Ethernet0/0").L_plus == ["interface Ethernet0/1 > shutdown"]
 
 
+def test_netops_key_is_audited_by_presence_only():
+    """A removed key of netops is drift; a replaced key is not, since its fingerprint is masked."""
+    current, intended = load("core1", "core1.cfg")
+    removed = current.replace("  key-hash ssh-rsa 0123456789ABCDEF0123456789ABCDEF\n", "")
+    assert compare(removed, intended, "ios", "core1", "Ethernet0/0").L_minus == [
+        "ip ssh pubkey-chain > username netops > key-hash ssh-rsa <masked>"]
+    replaced = current.replace("0123456789ABCDEF0123456789ABCDEF", "FEDCBA9876543210FEDCBA9876543210")
+    assert compare(replaced, intended, "ios", "core1", "Ethernet0/0").in_sync
+
+
 def test_routeros_drift():
     """RouterOS lines are compared regardless of order and line continuation."""
     current, intended = load("dist1", "dist1.rsc")

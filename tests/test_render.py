@@ -145,6 +145,27 @@ def test_ios_base_configuration_and_management_vrf(five_nodes_data):
     assert text[vty + 1:vty + 3] == [" login local", " transport input ssh"]
 
 
+def test_unused_ports_are_shut_down(five_nodes_data):
+    """Ports of the platform profile outside the model and outside management are shut down and marked."""
+    five_nodes_data["profiles"] = {
+        "iol": {"ports": ["Ethernet0/0", "Ethernet0/1", "Ethernet0/2", "Ethernet0/3"]},
+        "chr": {"ports": ["ether1", "ether2", "ether3", "ether4", "ether5", "ether6"]},
+        "frr": {"ports": ["eth0", "eth1", "eth2", "lo"]},
+    }
+    for name, profile in [("v1", "iol"), ("v3", "chr"), ("v5", "frr")]:
+        device(five_nodes_data, name)["profile"] = profile
+    model = parse_model(five_nodes_data)
+    ios = render_device(model, "v1")
+    unused = [p for p in model.devices["v1"].ports if p not in model.devices["v1"].interfaces and p != "Ethernet0/0"]
+    assert unused
+    for port in unused:
+        assert f"interface {port}\n description unused\n shutdown\n" in ios
+    assert "interface Ethernet0/0" not in ios
+    assert "/interface ethernet set [ find default-name=ether6 ] comment=unused disabled=yes" in lines(
+        render_device(model, "v3"))
+    assert "interface eth2\n description unused\n shutdown\nexit\n" in render_device(model, "v5")
+
+
 def test_routeros_services_in_management_vrf(five_nodes_data):
     """RouterOS 7: device services listen and management services connect through the management VRF."""
     device(five_nodes_data, "v3")["management"]["vrf"] = "mgmt"

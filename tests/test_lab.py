@@ -153,6 +153,29 @@ def test_collect_writes_one_file_per_device(tmp_path, monkeypatch):
     assert (tmp_path / "running" / "srv1.cfg").read_text() == "vtysh -c 'show running-config'"
 
 
+@pytest.mark.parametrize("key_works, created, result", [
+    (True, [], "nothing to do"),
+    (False, ["core1"], "created"),
+])
+def test_provision_uses_the_initial_account_only_without_netops(monkeypatch, key_works, created, result):
+    """A device where netops logs in with the key is skipped; otherwise netops is created first."""
+    provision = lab_script("provision")
+    dev = load_model(ROOT / "inventory").devices["core1"]
+    calls, logins = [], []
+
+    def login(dev, key_file):
+        logins.append(dev.name)
+        if not key_works and len(logins) == 1:
+            raise OSError("authentication failed")
+
+    monkeypatch.setattr(provision, "wait_for_ssh", lambda host: True)
+    monkeypatch.setattr(provision, "login_with_key", login)
+    monkeypatch.setattr(provision, "create_user", lambda dev, env: calls.append(dev.name))
+    line = provision.provision(dev, {}, "key")
+    assert line.startswith("OK") and result in line
+    assert calls == created
+
+
 class FakeVault:
     """Answers the three Vault endpoints used by vault_init.py."""
 
