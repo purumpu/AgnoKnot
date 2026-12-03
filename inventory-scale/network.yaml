@@ -8,4 +8,6 @@ services:
   dns: [10.255.1.10]
   syslog: [10.255.1.10]
   banner: "Authorized access only"
+  domain: lab
+  users: [netops]
   ssh: {version: 2, timeout: 60}

@@ -8,6 +8,8 @@ from typing import Any
 from agnoknot.model import Device, Interface, Model
 
 SWITCHPORT = ("access", "trunk")
+# Passwords and keys are never in the model; deployment replaces this placeholder with values from Vault.
+SECRET = "<from-vault>"
 
 
 class RenderError(Exception):
@@ -31,13 +33,17 @@ def device_context(model: Model, name: str) -> dict[str, Any]:
         "switching": bool(vlans) or dev.stp.enabled,
         "stp": {"mode": dev.stp.mode, "priority": dev.stp.priority, "root": sorted(dev.stp.root)},
         "routes": [r for r in model.static_routes if r.device == name],
+        "management_vrf": dev.management.vrf if dev.management else None,
         "services": {
             "ntp": services.get("ntp", []),
             "dns": services.get("dns", []),
             "syslog": services.get("syslog", []),
             "banner": services.get("banner"),
             "ssh": services.get("ssh", {}),
+            "domain": services.get("domain"),
+            "users": services.get("users", []),
         },
+        "secret": SECRET,
     }
 
 

@@ -1,15 +1,26 @@
 {% import "ios/l2.j2" as l2 with context %}
+{# Management services are reached through the VRF of the management interface. #}
+{% set vrf = " vrf " ~ management_vrf if management_vrf else "" %}
 hostname {{ hostname }}
 !
+{% if services.domain %}
+ip domain name {{ services.domain }}
+{% endif %}
 {% for server in services.dns %}
-ip name-server {{ server }}
+ip name-server{{ vrf }} {{ server }}
+{% endfor %}
+{% if services.domain or services.dns %}
+!
+{% endif %}
+{% if switching %}
+{{ l2.spanning_tree() -}}
+{% endif %}
+{% for user in services.users %}
+username {{ user }} privilege 15 secret {{ secret }}
 {% if loop.last %}
 !
 {% endif %}
 {% endfor %}
-{% if switching %}
-{{ l2.spanning_tree() -}}
-{% endif %}
 {% for lag in lags %}
 interface Port-channel{{ lag.number }}
 {{ l2.switchport(lag) -}}
@@ -37,21 +48,33 @@ interface {{ itf.name }}
 {% for route in routes %}
 ip route {{ route.prefix.network_address }} {{ route.prefix | netmask }} {{ route.next_hop }}
 {% endfor %}
+no ip http secure-server
 {% if services.ssh.timeout is defined %}
 ip ssh time-out {{ services.ssh.timeout }}
 {% endif %}
 {% if services.ssh.version is defined %}
 ip ssh version {{ services.ssh.version }}
 {% endif %}
+{% if services.users %}
+ip ssh pubkey-chain
+{% for user in services.users %}
+ username {{ user }}
+  key-hash ssh-rsa {{ secret }}
+{% endfor %}
+{% endif %}
 !
 {% for server in services.syslog %}
-logging host {{ server }}
+logging host {{ server }}{{ vrf }}
 {% endfor %}
 {% if services.banner %}
 banner motd ^C{{ services.banner }}^C
 {% endif %}
 !
+line vty 0 4
+ login local
+ transport input ssh
+!
 {% for server in services.ntp %}
-ntp server {{ server }}
+ntp server{{ vrf }} {{ server }}
 {% endfor %}
 end

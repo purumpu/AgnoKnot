@@ -64,8 +64,8 @@ def test_routeros_drift():
     current, intended = load("dist1", "dist1.rsc")
     current = current.replace("set servers=10.255.0.10", "set allow-remote-requests=yes servers=10.255.0.10")
     result = compare(current, intended, "routeros", "dist1", "ether1")
-    assert result.L_plus == ["/ip dns set allow-remote-requests=yes servers=10.255.0.10"]
-    assert result.L_minus == ["/ip dns set servers=10.255.0.10"]
+    assert result.L_plus == ["/ip dns set allow-remote-requests=yes servers=10.255.0.10 vrf=mgmt"]
+    assert result.L_minus == ["/ip dns set servers=10.255.0.10 vrf=mgmt"]
 
 
 def test_frr_drift():
@@ -76,9 +76,12 @@ def test_frr_drift():
 
 
 @pytest.mark.parametrize("line, masked", [
-    ("username netops privilege 15 secret 9 $9$hash", "username netops privilege 15 secret 9 <masked>"),
+    ("username netops privilege 15 secret 9 $9$hash", "username netops privilege 15 secret <masked>"),
+    ("username netops privilege 15 secret <from-vault>", "username netops privilege 15 secret <masked>"),
     ("enable password plain", "enable password <masked>"),
-    ("line vty 0 4 > password 7 0822455D0A16", "line vty 0 4 > password 7 <masked>"),
+    ("line vty 0 4 > password 7 0822455D0A16", "line vty 0 4 > password <masked>"),
+    ("ip ssh pubkey-chain > username netops > key-hash ssh-rsa 0123ABCD",
+     "ip ssh pubkey-chain > username netops > key-hash ssh-rsa <masked>"),
     ('/user add group=full name=netops password="a b"', "/user add group=full name=netops password=<masked>"),
     ("/interface wifi security add passphrase=x wpa2-pre-shared-key=y",
      "/interface wifi security add passphrase=<masked> wpa2-pre-shared-key=<masked>"),
@@ -129,21 +132,59 @@ def test_management_vrf_is_read_from_configuration(sample, platform, mgmt, vrf):
 
 
 def test_management_vrf_lines_are_dropped_only_for_that_vrf():
-    """Lines of the management VRF are ignored; the same lines in another VRF are drift."""
+    """The definition of the management VRF and its routes are ignored; services reached through it,
+    and the same lines in another VRF, are drift."""
     ios = ("vrf definition clab-mgmt\n address-family ipv4\n exit-address-family\n"
            "vrf definition blue\n address-family ipv4\n exit-address-family\n"
            "interface Ethernet0/0\n vrf forwarding clab-mgmt\n"
-           "ip route vrf clab-mgmt 0.0.0.0 0.0.0.0 10.255.0.1\nip route vrf blue 0.0.0.0 0.0.0.0 10.0.0.1\n")
+           "ip route vrf clab-mgmt 0.0.0.0 0.0.0.0 10.255.0.1\nip route vrf blue 0.0.0.0 0.0.0.0 10.0.0.1\n"
+           "ipv6 route vrf clab-mgmt ::/0 Ethernet0/0 FD00:255::1\n"
+           "logging host 10.255.0.10 vrf clab-mgmt\nntp server vrf clab-mgmt 10.255.0.10\n")
     assert normalize(ios, "ios", "Ethernet0/0") == [
         "vrf definition blue",
         "vrf definition blue > address-family ipv4",
         "vrf definition blue > exit-address-family",
         "ip route vrf blue 0.0.0.0 0.0.0.0 10.0.0.1",
+        "logging host 10.255.0.10 vrf clab-mgmt",
+        "ntp server vrf clab-mgmt 10.255.0.10",
     ]
     ros = ("/ip vrf add interfaces=ether1 name=mgmt\n/ip vrf add interfaces=ether5 name=blue\n"
            "/ip route add gateway=10.255.0.1 routing-table=mgmt\n/ip route add gateway=10.0.0.1 routing-table=blue\n"
-           "/ip service set ssh vrf=mgmt\n")
+           "/ipv6 route add gateway=fd00:255::1@mgmt routing-table=mgmt\n"
+           "/ip service set ssh vrf=mgmt\n/system ntp client set enabled=yes servers=10.255.0.10 vrf=mgmt\n")
     assert normalize(ros, "routeros", "ether1") == [
         "/ip route add gateway=10.0.0.1 routing-table=blue",
+        "/ip service set ssh vrf=mgmt",
         "/ip vrf add interfaces=ether5 name=blue",
+        "/system ntp client set enabled=yes servers=10.255.0.10 vrf=mgmt",
     ]
+
+
+@pytest.mark.parametrize("platform, line", [
+    ("ios", "version 26.2"),
+    ("ios", "line con 0 > activation-character 13"),
+    ("ios", "interface Ethernet0/3 > no ip address"),
+    ("routeros", "/interface list add comment=clab-mgmt name=clab-management"),
+    ("routeros", "/ip neighbor discovery-settings set discover-interface-list=clab-discovery"),
+])
+def test_image_defaults_are_dropped(platform, line):
+    """Defaults of the lab images and containerlab marks are not compared."""
+    assert line not in normalize(line.replace(" > ", "\n "), platform)
+
+
+@pytest.mark.parametrize("platform, line", [
+    ("ios", "aaa new-model"),
+    ("ios", "ip http server"),
+    ("ios", "line con 0 > password 7 0822455D0A16"),
+    ("routeros", "/interface list add name=clab-management"),
+])
+def test_changed_defaults_are_drift(platform, line):
+    """A default line changed on the device is no longer a default and is compared."""
+    assert mask_secrets(line) in normalize(line.replace(" > ", "\n "), platform)
+
+
+def test_routeros_default_arguments_are_dropped():
+    """disable-running-check=no of the CHR image is ignored, the other arguments of the line are compared."""
+    text = ("/interface ethernet set [ find default-name=ether2 ] disable-running-check=no\n"
+            "/interface ethernet set [ find default-name=ether3 ] comment=sw2 disable-running-check=no\n")
+    assert normalize(text, "routeros") == ["/interface ethernet set [ find default-name=ether3 ] comment=sw2"]

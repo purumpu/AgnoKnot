@@ -61,6 +61,8 @@
         "dns": {"type": "array", "items": {"$ref": "#/$defs/ipv4"}},
         "syslog": {"type": "array", "items": {"$ref": "#/$defs/ipv4"}},
         "banner": {"type": "string"},
+        "domain": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*$"},
+        "users": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
         "ssh": {
           "type": "object",
           "additionalProperties": false,
@@ -138,7 +140,8 @@
         "interface": {"$ref": "#/$defs/ifname"},
         "ipv4": {"$ref": "#/$defs/ipv4_cidr"},
         "netmiko": {"enum": ["cisco_ios", "mikrotik_routeros", "linux"]},
-        "napalm": {"enum": ["ios", "ros"]}
+        "napalm": {"enum": ["ios", "ros"]},
+        "vrf": {"$ref": "#/$defs/name"}
       }
     },
     "device": {

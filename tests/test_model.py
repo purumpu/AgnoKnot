@@ -169,6 +169,18 @@ def test_management_block_loaded(five_nodes_path):
     assert m.devices["v5"].management.napalm is None
 
 
+def test_management_vrf_users_and_domain(five_nodes_data):
+    """The management VRF, the domain and the users without secrets are part of the model."""
+    five_nodes_data["devices"][0]["management"]["vrf"] = "clab-mgmt"
+    five_nodes_data["services"].update(domain="lab", users=["netops"])
+    m = parse_model(five_nodes_data)
+    assert m.devices[five_nodes_data["devices"][0]["name"]].management.vrf == "clab-mgmt"
+    assert m.services["users"] == ["netops"] and m.services["domain"] == "lab"
+    five_nodes_data["services"]["users"] = [{"name": "netops", "password": "x"}]
+    with pytest.raises(ModelError):
+        parse_model(five_nodes_data)
+
+
 def test_management_interface_is_not_a_data_interface(five_nodes_data):
     """The management interface is not listed among data interfaces."""
     device(five_nodes_data, "v5")["management"]["interface"] = "eth1"

@@ -9,4 +9,6 @@ services:
   dns: [10.255.0.10]
   syslog: [10.255.0.10]
   banner: "Authorized access only"
+  domain: lab
+  users: [netops]   # passwords and keys are in Vault, secret/lab/devices
   ssh: {version: 2, timeout: 60}

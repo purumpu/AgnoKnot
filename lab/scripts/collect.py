@@ -8,7 +8,6 @@ The private key of netops is read from the environment variable NETOPS_KEY and n
 from __future__ import annotations
 
 import os
-import re
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -17,13 +16,12 @@ from pathlib import Path
 USER = "netops"
 COMMAND = {"ios": "show running-config", "routeros": "/export terse",
            "linux": "vtysh -c 'show running-config'"}
-KEY_HASH = re.compile(r"\b(key-hash \S+) \S+")
 
 
 def mask(text: str) -> str:
-    from agnoknot.drift.normalize import MASK, mask_secrets
+    from agnoknot.drift.normalize import mask_secrets
 
-    return "\n".join(KEY_HASH.sub(rf"\1 {MASK}", mask_secrets(line)) for line in text.splitlines()) + "\n"
+    return "\n".join(mask_secrets(line) for line in text.splitlines()) + "\n"
 
 
 def collect(dev, key_file: str, out: Path) -> str:

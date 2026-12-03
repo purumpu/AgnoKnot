@@ -50,14 +50,22 @@
 {% for route in routes %}
 /ip route add dst-address={{ route.prefix }} gateway={{ route.next_hop }}
 {% endfor %}
+{# Management services and device services listen and connect through the VRF of the management interface. #}
+{% set vrf = " vrf=" ~ management_vrf if management_vrf else "" %}
+{% if management_vrf %}
+{% for service in ["api", "api-ssl", "ssh", "telnet", "winbox", "www", "www-ssl"] %}
+/ip service set {{ service }}{{ vrf }}
+{% endfor %}
+/snmp set{{ vrf }}
+{% endif %}
 {% if services.dns %}
-/ip dns set servers={{ services.dns | join(",") }}
+/ip dns set servers={{ services.dns | join(",") }}{{ vrf }}
 {% endif %}
 {% if services.ntp %}
-/system ntp client set enabled=yes servers={{ services.ntp | join(",") }}
+/system ntp client set enabled=yes servers={{ services.ntp | join(",") }}{{ vrf }}
 {% endif %}
 {% for server in services.syslog %}
-/system logging action add name=remote{{ loop.index }} target=remote remote={{ server }}
+/system logging action add name=remote{{ loop.index }} target=remote remote={{ server }}{{ vrf }}
 /system logging add action=remote{{ loop.index }} topics=info
 {% endfor %}
 {% if services.banner %}

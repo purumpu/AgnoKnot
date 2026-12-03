@@ -14,6 +14,7 @@ VOLATILE = {
         r"Current configuration\s*:",
         r"! (Last configuration change|NVRAM config last updated|No configuration change)",
         r"ntp clock-period ",
+        r"memory free low-watermark processor ",
         r"!",
         r"end$",
     ],
@@ -30,9 +31,50 @@ VOLATILE = {
 }
 # Lines inside a section that the device does not show, while the intended configuration has them.
 IMPLICIT = {"ios": [r"no shutdown$"], "routeros": [], "linux": []}
+# Defaults of the lab images (IOS XE 26.2 IOL, RouterOS 7.24 CHR) and containerlab service marks.
+# Each pattern matches a whole normalized line, so any change of such a line is still drift.
+DEFAULTS = {
+    "ios": [
+        r"version \S+",
+        r"service timestamps (debug|log) datetime msec year",
+        r"boot-(start|end)-marker",
+        r"no aaa new-model",
+        r"ip cef",
+        r"ipv6 cef",
+        r"ipv6 unicast-routing",
+        r"login on-success log",
+        r"ip audit notify log",
+        r"ip audit po max-events 100",
+        r"spanning-tree mode rapid-pvst",
+        r"vlan internal allocation policy ascending",
+        r"ip forward-protocol (nd|udp|udp tftp)",
+        r"ip telnet tos C0",
+        r"ip telnet comport (enable|flow level 16|receive window 4128|disconnect delay 0)",
+        r"ip ftp passive",
+        r"no ip http server",
+        r"ip tftp (arp-glean|blocksize 512)",
+        r"ip ssh bulk-mode 131072",
+        r"ip ssh stricthostkeycheck accept-new",
+        r"no logging btrace",
+        r"control-plane",
+        r"line (con|aux) 0",
+        r"line (con|aux|vty) 0( 4)? > activation-character 13",
+        r"line con 0 > logging synchronous",
+        r"interface \S+ > no ip address",
+    ],
+    "routeros": [
+        r"/interface list add comment=clab-mgmt name=clab-management",
+        r"/interface list add comment=clab-mgmt exclude=clab-management include=static name=clab-discovery",
+        r"/ip neighbor discovery-settings set discover-interface-list=clab-discovery",
+    ],
+    "linux": [],
+}
+# RouterOS arguments that only repeat a default of the CHR image.
+ROS_DEFAULT_ARGS = {"disable-running-check=no"}
 SORTED = {"ios": False, "routeros": True, "linux": True}
 
 SECRET_WORDS = re.compile(r"\b(secret|password|community|key-string)(\s+[0-9])?\s+\S+")
+KEY_HASH = re.compile(r"\b(key-hash\s+\S+)\s+\S+")
 SECRET_ARGS = re.compile(r'\b(password|secret|passphrase|[a-z0-9-]*key)=("(?:[^"\\]|\\.)*"|\S+)')
 ROS_TOKEN = re.compile(r'\[ [^\]]* \]|[^\s=]+="(?:[^"\\]|\\.)*"|\S+')
 ROS_COMMANDS = ("add", "set")
@@ -41,20 +83,26 @@ ROS_DERIVED = {"/ip address": ("network",)}
 
 
 def mask_secrets(line: str) -> str:
-    """Replace passwords, secrets and keys so they never reach a diff or a log."""
-    line = SECRET_WORDS.sub(lambda m: f"{m.group(1)}{m.group(2) or ''} {MASK}", line)
+    """Replace passwords, secrets and keys so they never reach a diff or a log.
+
+    The hash type goes with the value: a secret given in clear text and its stored hash compare equal.
+    """
+    line = SECRET_WORDS.sub(lambda m: f"{m.group(1)} {MASK}", line)
+    line = KEY_HASH.sub(lambda m: f"{m.group(1)} {MASK}", line)
     return SECRET_ARGS.sub(lambda m: f"{m.group(1)}={MASK}", line)
 
 
 def normalize(text: str, platform: str, management_interface: str | None = None) -> list[str]:
     """Comparable lines of a configuration.
 
-    Volatile lines are dropped and secrets masked; nested lines carry their parent section
-    ('interface Ethernet0/1 > ip address ...'); the management interface and the VRF it belongs to
-    are dropped; RouterOS and Linux lines are sorted because their order does not matter.
+    Volatile lines and image defaults are dropped and secrets masked; nested lines carry their parent
+    section ('interface Ethernet0/1 > ip address ...'); the management interface, the definition of its
+    VRF and the routes in that VRF are dropped, while services reached through the VRF stay compared;
+    RouterOS and Linux lines are sorted because their order does not matter.
     """
     volatile = [re.compile(p) for p in VOLATILE[platform]]
     implicit = [re.compile(p) for p in IMPLICIT[platform]]
+    defaults = [re.compile(p) for p in DEFAULTS[platform]]
     if platform == "routeros":
         lines = _routeros_lines(text, volatile)
     else:
@@ -63,6 +111,7 @@ def normalize(text: str, platform: str, management_interface: str | None = None)
     if management_interface:
         vrf = management_vrf(lines, platform, management_interface)
         lines = [l for l in lines if not _is_management(l, platform, management_interface, vrf)]
+    lines = [l for l in lines if not any(p.fullmatch(l) for p in defaults)]
     return sorted(lines) if SORTED[platform] else lines
 
 
@@ -112,7 +161,10 @@ def _routeros_lines(text: str, volatile) -> list[str]:
             path, tokens = " ".join(tokens[:command]), tokens[command:]
         head = [t for t in tokens if "=" not in t or t.startswith("[")]
         derived = ROS_DERIVED.get(path, ())
-        args = sorted(t for t in tokens if "=" in t and not t.startswith("[") and t.split("=", 1)[0] not in derived)
+        args = sorted(t for t in tokens if "=" in t and not t.startswith("[") and t.split("=", 1)[0] not in derived
+                      and t not in ROS_DEFAULT_ARGS)
+        if not args and any(t in ROS_DEFAULT_ARGS for t in tokens):
+            continue
         result.append(" ".join([path] + head + args))
     return result
 
@@ -140,12 +192,14 @@ def _is_management(line: str, platform: str, interface: str, vrf: str | None = N
         if vrf is None:
             return False
         name = re.escape(vrf)
-        if section(line) in ("/ip vrf", "/routing table") and re.search(rf"\bname={name}(\s|$)", line):
-            return True
-        return bool(re.search(rf"\b(vrf|routing-table)={name}(\s|$)", line))
+        if section(line) in ("/ip vrf", "/routing table"):
+            return bool(re.search(rf"\bname={name}(\s|$)", line))
+        return section(line) in ("/ip route", "/ipv6 route") and bool(re.search(rf"\brouting-table={name}(\s|$)", line))
     if section(line) == f"interface {interface}":
         return True
     if vrf is None:
         return False
     name = re.escape(vrf)
-    return section(line) in (f"vrf definition {vrf}", f"vrf {vrf}") or bool(re.search(rf"\bvrf {name}(\s|$)", line))
+    if section(line) in (f"vrf definition {vrf}", f"vrf {vrf}"):
+        return True
+    return bool(re.match(rf"ip(v6)? route (vrf {name}\s|.*\svrf {name}$)", line))

@@ -3,14 +3,14 @@ devices:
   - name: core1
     platform: ios
     role: core
-    management: {interface: Ethernet0/0, ipv4: 10.255.1.11/24, netmiko: cisco_ios, napalm: ios}
+    management: {interface: Ethernet0/0, ipv4: 10.255.1.11/24, netmiko: cisco_ios, napalm: ios, vrf: clab-mgmt}
     interfaces:
       - {name: Ethernet0/1, mode: routed, ipv4: 10.100.0.1/30, description: core2}
       - {name: Ethernet0/2, mode: routed, ipv4: 10.100.0.5/30, description: frr01}
   - name: core2
     platform: ios
     role: core
-    management: {interface: Ethernet0/0, ipv4: 10.255.1.12/24, netmiko: cisco_ios, napalm: ios}
+    management: {interface: Ethernet0/0, ipv4: 10.255.1.12/24, netmiko: cisco_ios, napalm: ios, vrf: clab-mgmt}
     interfaces:
       - {name: Ethernet0/1, mode: routed, ipv4: 10.100.0.2/30, description: core1}
       - {name: Ethernet0/2, mode: routed, ipv4: 10.100.0.105/30, description: frr26}

@@ -63,12 +63,16 @@ class Interface:
 
 @dataclass(frozen=True)
 class Management:
-    """Out-of-band access to a device; not part of the rendered configuration."""
+    """Out-of-band access to a device; the interface itself is not rendered.
+
+    vrf is the VRF of the management interface; management services (NTP, DNS, syslog) are reached through it.
+    """
 
     interface: str
     ipv4: IPv4Interface
     netmiko: str
     napalm: str | None = None
+    vrf: str | None = None
 
 
 @dataclass(frozen=True)

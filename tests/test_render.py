@@ -126,6 +126,40 @@ def test_routeros_bonding():
     assert "interface=ether2" not in text
 
 
+def test_ios_base_configuration_and_management_vrf(five_nodes_data):
+    """Cisco IOS: users with placeholders for secrets, SSH only on vty, no HTTPS server, services in the VRF."""
+    device(five_nodes_data, "v1")["management"]["vrf"] = "clab-mgmt"
+    five_nodes_data["services"].update(domain="lab", users=["netops"], dns=["10.255.0.10"], syslog=["10.255.0.10"])
+    text = lines(render_device(parse_model(five_nodes_data), "v1"))
+    for line in [
+        "ip domain name lab",
+        "ip name-server vrf clab-mgmt 10.255.0.10",
+        "username netops privilege 15 secret <from-vault>",
+        "no ip http secure-server",
+        "  key-hash ssh-rsa <from-vault>",
+        "logging host 10.255.0.10 vrf clab-mgmt",
+        "ntp server vrf clab-mgmt 10.255.0.10",
+    ]:
+        assert line in text
+    vty = text.index("line vty 0 4")
+    assert text[vty + 1:vty + 3] == [" login local", " transport input ssh"]
+
+
+def test_routeros_services_in_management_vrf(five_nodes_data):
+    """RouterOS 7: device services listen and management services connect through the management VRF."""
+    device(five_nodes_data, "v3")["management"]["vrf"] = "mgmt"
+    five_nodes_data["services"].update(dns=["10.255.0.10"], syslog=["10.255.0.10"])
+    text = lines(render_device(parse_model(five_nodes_data), "v3"))
+    for line in [
+        "/ip service set ssh vrf=mgmt",
+        "/snmp set vrf=mgmt",
+        "/ip dns set servers=10.255.0.10 vrf=mgmt",
+        "/system ntp client set enabled=yes servers=10.255.0.10 vrf=mgmt",
+        "/system logging action add name=remote1 target=remote remote=10.255.0.10 vrf=mgmt",
+    ]:
+        assert line in text
+
+
 def test_routeros_router(five_nodes_data):
     """RouterOS 7: addresses with prefix length, routes and services."""
     five_nodes_data["services"] = {"dns": ["10.255.0.10"], "syslog": ["10.255.0.10", "10.255.0.20"],
