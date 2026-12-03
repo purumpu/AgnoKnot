@@ -1,0 +1,94 @@
+"""The containerlab topologies match the models they are described by."""
+
+import importlib.util
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+from agnoknot.model import load_model
+
+ROOT = Path(__file__).parent.parent
+LABS = [("agnoknot.clab.yml", "inventory")]
+
+
+def lab_script(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "lab" / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def model_ifname(platform: str, clab_name: str) -> str:
+    """Interface name in the model for a containerlab endpoint name."""
+    if clab_name == "eth0":
+        return {"ios": "Ethernet0/0", "routeros": "ether1", "linux": "eth0"}[platform]
+    n = int(clab_name.removeprefix("eth"))
+    if platform == "ios":
+        return f"Ethernet{n // 4}/{n % 4}"
+    if platform == "routeros":
+        return f"ether{n + 1}"
+    return clab_name
+
+
+def load_lab(topology: str, inventory: str):
+    clab = yaml.safe_load((ROOT / "lab" / topology).read_text())
+    return clab, load_model(ROOT / inventory)
+
+
+@pytest.mark.parametrize("topology, inventory", LABS)
+def test_lab_nodes_match_model(topology, inventory):
+    """ФВ-1: every device of the model is a lab node with the management address of the model."""
+    clab, model = load_lab(topology, inventory)
+    nodes, groups = clab["topology"]["nodes"], clab["topology"]["groups"]
+    kinds = {"ios": "cisco_iol", "routeros": "mikrotik_chr", "linux": "linux"}
+    for name, dev in model.devices.items():
+        node = nodes[name]
+        group = groups[node["group"]]
+        assert node["mgmt-ipv4"] == str(dev.management.ipv4.ip), name
+        assert dev.management.ipv4.network.with_prefixlen == clab["mgmt"]["ipv4-subnet"]
+        assert group["kind"] == kinds[dev.platform], name
+        assert group.get("type") == ("l2" if dev.platform == "ios" and dev.stp.mode != "none" else None), name
+    assert "agnoknot" in nodes and set(nodes) - set(model.devices) <= {"vault", "agnoknot"}
+    assert nodes["agnoknot"]["mgmt-ipv4"] in {str(a) for a in model.services["ntp"]}
+
+
+@pytest.mark.parametrize("topology, inventory", LABS)
+def test_lab_links_match_model(topology, inventory):
+    """ФВ-1: lab links are the physical links of the model, with containerlab interface names."""
+    clab, model = load_lab(topology, inventory)
+    platform = {n: d.platform for n, d in model.devices.items()}
+    lab_links = set()
+    for link in clab["topology"]["links"]:
+        ends = []
+        for endpoint in link["endpoints"]:
+            node, itf = endpoint.split(":")
+            ends.append(f"{node}:{model_ifname(platform[node], itf)}")
+        lab_links.add(frozenset(ends))
+    assert lab_links == {frozenset((str(l.a), str(l.b))) for l in model.links}
+
+
+@pytest.mark.parametrize("topology", [t for t, _ in LABS])
+def test_lab_has_no_credentials(topology):
+    """Credentials come only from LAB_SECRETS outside the repository."""
+    text = (ROOT / "lab" / topology).read_text()
+    assert not re.search(r"(?i)\bpassword\s*[:=]|\badmin\b", text)
+    assert "${LAB_SECRETS}" in text
+
+
+def test_ios_commands():
+    """ФВ-14: netops gets a password and the key body split into IOS key-string lines."""
+    body = "A" * 100
+    lines = lab_script("provision").ios_commands("pw-placeholder", f"ssh-rsa {body} netops")
+    assert lines[0] == "username netops privilege 15 secret pw-placeholder"
+    assert lines[4:6] == ["A" * 72, "A" * 28]
+    assert lines[-3:] == ["exit"] * 3
+
+
+def test_routeros_commands():
+    """ФВ-14: netops is created or updated and its key replaced, so provisioning can be repeated."""
+    lines = lab_script("provision").routeros_commands("pw-placeholder", "ssh-rsa AAAA netops\n")
+    assert 'password="pw-placeholder"' in lines[0] and "/user set" in lines[0]
+    assert lines[1:] == ["/user ssh-keys remove [find user=netops]",
+                         '/user ssh-keys add user=netops key="ssh-rsa AAAA netops"']
