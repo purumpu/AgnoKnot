@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 from collections import Counter
+from ipaddress import IPv4Interface
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from agnoknot.verify import preflight
 
 ROOT = Path(__file__).parent.parent
 LABS = [("agnoknot.clab.yml", "inventory"), ("agnoknot-scale.clab.yml", "inventory-scale")]
+UNMANAGED = {"lan1"}  # stub nodes of the lab that are not devices of the model
 
 
 def lab_script(name: str):
@@ -58,23 +60,55 @@ def test_lab_nodes_match_model(topology, inventory):
         assert dev.management.ipv4.network.with_prefixlen == clab["mgmt"]["ipv4-subnet"]
         assert group["kind"] == kinds[dev.platform], name
         assert group.get("type") == ("l2" if dev.platform == "ios" and dev.stp.mode != "none" else None), name
-    assert "agnoknot" in nodes and set(nodes) - set(model.devices) <= {"vault", "agnoknot"}
+    assert "agnoknot" in nodes and set(nodes) - set(model.devices) <= {"vault", "agnoknot"} | UNMANAGED
     assert nodes["agnoknot"]["mgmt-ipv4"] in {str(a) for a in model.services["ntp"]}
 
 
-@pytest.mark.parametrize("topology, inventory", LABS)
-def test_lab_links_match_model(topology, inventory):
-    """Lab links are the physical links of the model, with containerlab interface names."""
-    clab, model = load_lab(topology, inventory)
+def lab_endpoints(clab, model) -> list[list[str]]:
+    """Ends of every lab link as device:interface; interfaces of managed devices use model names."""
     platform = {n: d.platform for n, d in model.devices.items()}
-    lab_links = set()
+    links = []
     for link in clab["topology"]["links"]:
         ends = []
         for endpoint in link["endpoints"]:
             node, itf = endpoint.split(":")
-            ends.append(f"{node}:{model_ifname(platform[node], itf)}")
-        lab_links.add(frozenset(ends))
+            ends.append(f"{node}:{model_ifname(platform[node], itf)}" if node in platform else endpoint)
+        links.append(ends)
+    return links
+
+
+@pytest.mark.parametrize("topology, inventory", LABS)
+def test_lab_links_match_model(topology, inventory):
+    """Lab links are the physical links of the model, with containerlab interface names;
+    links to unmanaged stub nodes are not part of the model."""
+    clab, model = load_lab(topology, inventory)
+    lab_links = {frozenset(ends) for ends in lab_endpoints(clab, model)
+                 if not any(e.split(":")[0] in UNMANAGED for e in ends)}
     assert lab_links == {frozenset((str(l.a), str(l.b))) for l in model.links}
+
+
+@pytest.mark.parametrize("topology, inventory", LABS)
+def test_chr_and_frr_ports_exist_in_lab(topology, inventory):
+    """CHR and FRR nodes get only the ports of their links, so every model port of them is a link end."""
+    clab, model = load_lab(topology, inventory)
+    ends = {e for link in lab_endpoints(clab, model) for e in link}
+    for dev in model.devices.values():
+        if dev.platform in ("routeros", "linux"):
+            for itf in dev.interfaces.values():
+                if itf.mode != "svi":
+                    assert f"{dev.name}:{itf.name}" in ends
+
+
+def test_branch_lan_stub():
+    """lan1 holds an address of br1 ether3, routes through br1 and is reached only by its link."""
+    clab, model = load_lab("agnoknot.clab.yml", "inventory")
+    node = clab["topology"]["nodes"]["lan1"]
+    gateway = model.devices["br1"].interfaces["ether3"].ipv4
+    address = IPv4Interface(re.search(r"ip address add (\S+) dev eth1", " ".join(node["exec"])).group(1))
+    assert address.network == gateway.network and address.ip != gateway.ip
+    assert f"ip route replace default via {gateway.ip} dev eth1" in node["exec"]
+    assert ["br1:eth2", "lan1:eth1"] in [link["endpoints"] for link in clab["topology"]["links"]]
+    assert "group" not in node and node["image"].startswith("${FRR_IMAGE")
 
 
 @pytest.mark.parametrize("topology", [t for t, _ in LABS])
@@ -100,6 +134,20 @@ def test_lab_check_stops_without_isolation(tmp_path):
     assert "FAIL nftables table inet agnoknot_lab is not loaded" in run.stdout
     assert not (tmp_path / "docker-called").exists()
     assert len(list((tmp_path / "logs").glob("check-*.log"))) == 1
+
+
+@pytest.mark.parametrize("internet, code", [(False, 0), (True, 1)])
+def test_stub_node_gets_isolation_checks_only(monkeypatch, capsys, internet, code):
+    """In a stub node only isolation is checked: internet, external names and host services."""
+    check = lab_script("check")
+    monkeypatch.setattr(check, "ping", lambda address: internet)
+    monkeypatch.setattr(check, "resolves", lambda name: False)
+    monkeypatch.setattr(check, "tcp_open", lambda host, port, timeout=3: False)
+    assert check.main(["--isolation-only", "--node", "lan1", "--host", "10.255.0.1"]) == code
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 8 and all(line.split(" ", 1)[1].startswith("lan1: ") for line in out[:-1])
+    assert "host service 10.255.0.1:22 is not reachable" in out[3]
+    assert not any("SSH" in line or "Vault" in line for line in out)
 
 
 @pytest.mark.parametrize("topology", [t for t, _ in LABS])

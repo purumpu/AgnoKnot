@@ -92,7 +92,10 @@ lab-check:
 	  if nft list table inet agnoknot_lab >/dev/null 2>&1; then echo "PASS nftables table inet agnoknot_lab is loaded"; \
 	  else echo "FAIL nftables table inet agnoknot_lab is not loaded: the lab is not isolated, run 'sudo make lab-up'"; \
 	    exit 1; fi; \
-	  docker exec clab-agnoknot-agnoknot python /opt/lab/check.py /work/inventory --vault 10.255.0.5; \
+	  docker exec clab-agnoknot-agnoknot python /opt/lab/check.py /work/inventory --vault 10.255.0.5 || rc=1; \
+	  docker exec clab-agnoknot-lan1 python3 /opt/lab/check.py --isolation-only --node lan1 --host 10.255.0.1 \
+		|| rc=1; \
+	  exit $${rc:-0}; \
 	} 2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
 
 # Running configurations of all devices -> lab/logs/running/<device>.cfg (secrets masked).

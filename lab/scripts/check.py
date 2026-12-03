@@ -1,11 +1,14 @@
-"""Isolation and reachability check of the lab, run inside the system container.
+"""Isolation and reachability check of the lab.
 
-python /opt/lab/check.py /work/inventory [--vault 10.255.0.5]
-Prints one PASS/FAIL line per check; the exit code is 1 if any check fails.
+In the system container:  python /opt/lab/check.py /work/inventory [--vault 10.255.0.5]
+In an unmanaged node:     python3 /opt/lab/check.py --isolation-only --node lan1 --host 10.255.0.1
+The second form checks only isolation: no model, no SSH, no Vault; --host is the address of the host
+on the management network. Prints one PASS/FAIL line per check; the exit code is 1 if any check fails.
 """
 
 from __future__ import annotations
 
+import argparse
 import socket
 import subprocess
 import sys
@@ -53,35 +56,45 @@ def gateway() -> str:
     return ""
 
 
-def main(argv: list[str]) -> int:
-    from agnoknot.model import load_model
-
-    vault = None
-    if "--vault" in argv:
-        i = argv.index("--vault")
-        vault, argv = argv[i + 1], argv[:i] + argv[i + 2:]
-    model = load_model(argv[0] if argv else "/work/inventory")
-    results: list[tuple[bool, str]] = []
-
-    results.append((not ping(INTERNET_V4), f"IPv4 to the internet is blocked (ping {INTERNET_V4})"))
-    results.append((not ping(INTERNET_V6), f"IPv6 to the internet is blocked (ping {INTERNET_V6})"))
-    results.append((not resolves("example.org"), "external names are not resolved (example.org)"))
-    host = gateway()
+def isolation(host: str) -> list[tuple[bool, str]]:
+    """No internet, no external names and no host services from this container."""
+    results = [
+        (not ping(INTERNET_V4), f"IPv4 to the internet is blocked (ping {INTERNET_V4})"),
+        (not ping(INTERNET_V6), f"IPv6 to the internet is blocked (ping {INTERNET_V6})"),
+        (not resolves("example.org"), "external names are not resolved (example.org)"),
+    ]
     for port in (22, 53, 80, 443):
         results.append((not tcp_open(host, port), f"host service {host}:{port} is not reachable"))
-    if vault:
-        results.append((tcp_open(vault, 8200), f"Vault {vault}:8200 is reachable"))
+    return results
 
-    devices = sorted(model.devices.values(), key=lambda d: d.name)
-    with ThreadPoolExecutor(max_workers=16) as pool:
-        banners = pool.map(lambda d: ssh_banner(str(d.management.ipv4.ip)), devices)
-    for dev, banner in zip(devices, banners):
-        results.append((banner.startswith("SSH-"), f"SSH {dev.name} {dev.management.ipv4.ip}: {banner}"))
 
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("inventory", nargs="?", default="/work/inventory")
+    parser.add_argument("--vault")
+    parser.add_argument("--isolation-only", action="store_true")
+    parser.add_argument("--node", default="", help="Name printed before every check.")
+    parser.add_argument("--host", help="Host address on the management network; default: the gateway.")
+    args = parser.parse_args(argv)
+
+    results = isolation(args.host or gateway())
+    if not args.isolation_only:
+        from agnoknot.model import load_model
+
+        model = load_model(args.inventory)
+        if args.vault:
+            results.append((tcp_open(args.vault, 8200), f"Vault {args.vault}:8200 is reachable"))
+        devices = sorted(model.devices.values(), key=lambda d: d.name)
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            banners = pool.map(lambda d: ssh_banner(str(d.management.ipv4.ip)), devices)
+        for dev, banner in zip(devices, banners):
+            results.append((banner.startswith("SSH-"), f"SSH {dev.name} {dev.management.ipv4.ip}: {banner}"))
+
+    prefix = f"{args.node}: " if args.node else ""
     for ok, text in results:
-        print(("PASS " if ok else "FAIL ") + text)
+        print(("PASS " if ok else "FAIL ") + prefix + text)
     failed = sum(not ok for ok, _ in results)
-    print(f"{len(results) - failed}/{len(results)} checks passed")
+    print(f"{prefix}{len(results) - failed}/{len(results)} checks passed")
     return 1 if failed else 0
 
 

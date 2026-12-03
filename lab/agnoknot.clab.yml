@@ -62,6 +62,20 @@ topology:
         - vault/config.hcl:/vault/config/config.hcl:ro
         - ${LAB_SECRETS}/vault-data:/vault/file
 
+    # Stub of the branch LAN behind br1 ether3: not a managed device and not part of the model.
+    # The FRR image is already on the host; FRR is not started, the node only holds an address.
+    lan1:
+      kind: linux
+      image: ${FRR_IMAGE:=agnoknot/frr-ssh:10.4.1}
+      mgmt-ipv4: 10.255.0.51
+      cmd: sleep infinity
+      binds:
+        - scripts:/opt/lab:ro
+      exec:
+        - ip address add 10.0.50.10/24 dev eth1
+        - ip route replace default via 10.0.50.1 dev eth1
+        - sh -c "ip -6 route del default dev eth0 || true"
+
     agnoknot:
       group: system
       mgmt-ipv4: 10.255.0.10
@@ -84,3 +98,4 @@ topology:
     - endpoints: ["core2:eth3", "vpn1:eth1"]
     - endpoints: ["vpn1:eth2", "wan1:eth1"]
     - endpoints: ["wan1:eth2", "br1:eth1"]
+    - endpoints: ["br1:eth2", "lan1:eth1"]

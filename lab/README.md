@@ -12,6 +12,7 @@
 | sw1, sw2 (IOL L2) | `vrnetlab/cisco_iol:L2-26.02.01` | IOS XE 26.02.1 |
 | dist1, br1 (CHR) | `mikrotik/chr:7.24.5` | RouterOS 7.24.5 |
 | srv1, vpn1, wan1, frr01…frr50 | `agnoknot/frr-ssh:10.4.1` (з `quay.io/frrouting/frr:10.4.1`) | FRR 10.4.1 |
+| lan1 (заглушка LAN філії) | `agnoknot/frr-ssh:10.4.1`, FRR не запускається | — |
 | vault | `hashicorp/vault:latest` | — |
 | agnoknot (система) | `agnoknot/system:0.1.0` (з `python:3.13-slim`) | — |
 
@@ -29,6 +30,13 @@ Vault — 10.255.0.5:8200, контейнер системи — 10.255.0.10. І
 (IOS Ethernet0/0, RouterOS ether1 у VRF mgmt, FRR eth0) не генеруються й не порівнюються.
 netem на обох WAN-лінках wan1 (eth1, eth2): `NETEM_DELAY`, `NETEM_JITTER`, `NETEM_LOSS`.
 
+## Вузол-заглушка lan1
+
+LAN філії за br1 ether3 (лінк `br1:eth2` — `lan1:eth1`), лише в робочій топології. Це не керований
+пристрій і не частина моделі: адреса 10.0.50.10/24 і маршрут за замовчуванням через br1
+(10.0.50.1) задаються під час розгортання; керування — 10.255.0.51. `lab-check` перевіряє для
+lan1 лише ізоляцію (інтернет, зовнішні імена, сервіси хоста), без SSH.
+
 ## Облікові дані
 
 Лише в `~/.agnoknot-lab` (каталог 700, файли 600), поза репозиторієм:
@@ -45,7 +53,7 @@ make lab-secrets          # один раз, без sudo: ключ, пароль
 sudo make lab-build       # поки є інтернет: образи FRR і системи
 sudo make lab-up          # vault-data, ізоляція, розгортання, далі lab-provision
 sudo make lab-provision   # лише кроки після deploy на запущеній топології: netem, Vault, netops
-sudo make lab-check       # ізоляція і SSH на всіх вузлах -> lab/logs/check-*.log
+sudo make lab-check       # ізоляція і SSH на всіх вузлах, ізоляція lan1 -> lab/logs/check-*.log
 sudo make lab-down
 
 sudo make lab-scale-up    # не запускається, якщо працює робоча топологія (FORCE=1 — обійти)
