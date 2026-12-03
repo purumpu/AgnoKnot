@@ -15,6 +15,9 @@ dependencies = [
     "typer>=0.12",
 ]
 
+[project.scripts]
+agnoknot = "agnoknot.cli:app"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",

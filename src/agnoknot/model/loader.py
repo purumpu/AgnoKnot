@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from functools import cache
 from importlib import resources
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
@@ -28,6 +29,7 @@ from agnoknot.model.types import (
 from agnoknot.model.validate import Issue, ModelError, address_conflicts, check_identifiers
 
 LIST_KEYS = ("devices", "links", "vlans", "static_routes")
+YAML = (".yaml", ".yml")
 
 
 @cache
@@ -38,17 +40,43 @@ def schema() -> dict[str, Any]:
 def read_yaml(path: str | Path) -> dict[str, Any]:
     """Read a model file, or merge all *.yaml/*.yml files of a directory."""
     path = Path(path)
-    files = sorted(p for p in path.iterdir() if p.suffix in (".yaml", ".yml")) if path.is_dir() else [path]
+    files = sorted(p for p in path.iterdir() if p.suffix in YAML) if path.is_dir() else [path]
+    return _merge_documents([(f.name, f.read_text(encoding="utf-8")) for f in files])
+
+
+def read_yaml_at(path: str | Path, ref: str) -> dict[str, Any]:
+    """Read the model files at `path` as they are in Git commit `ref` (ФВ-3)."""
+    path = Path(path).resolve()
+    workdir = path if path.is_dir() else path.parent
+    top = Path(_git(workdir, "rev-parse", "--show-toplevel").strip())
+    rel = path.relative_to(top).as_posix()
+    rel = "" if rel == "." else rel
+    if path.is_dir():
+        names = sorted(n for n in _git(top, "ls-tree", "--name-only", f"{ref}:{rel}").splitlines()
+                       if Path(n).suffix in YAML)
+        prefix = f"{rel}/" if rel else ""
+        return _merge_documents([(n, _git(top, "show", f"{ref}:{prefix}{n}")) for n in names])
+    return _merge_documents([(path.name, _git(top, "show", f"{ref}:{rel}"))])
+
+
+def _git(cwd: Path, *args: str) -> str:
+    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise ModelError([Issue("git", result.stderr.strip() or f"git {args[0]} failed")])
+    return result.stdout
+
+
+def _merge_documents(docs: list[tuple[str, str]]) -> dict[str, Any]:
     merged: dict[str, Any] = {}
-    for file in files:
-        doc = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+    for name, text in docs:
+        doc = yaml.safe_load(text) or {}
         if not isinstance(doc, dict):
-            raise ModelError([Issue("schema", "top level must be a mapping", file.name)])
+            raise ModelError([Issue("schema", "top level must be a mapping", name)])
         for key, value in doc.items():
             if key in LIST_KEYS and isinstance(value, list):
                 merged.setdefault(key, []).extend(value)
             elif key in merged:
-                raise ModelError([Issue("duplicate", f"section {key!r} is defined more than once", file.name)])
+                raise ModelError([Issue("duplicate", f"section {key!r} is defined more than once", name)])
             else:
                 merged[key] = value
     return merged
