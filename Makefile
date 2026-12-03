@@ -85,11 +85,13 @@ lab-provision: secrets-present
 lab-down:
 	containerlab destroy -t $(TOPO) --cleanup
 
+# Without the nftables table the lab is not isolated: stop at once, nothing else is checked.
 lab-check:
 	@mkdir -p $(LOGS); log=$(LOGS)/check-$(STAMP).log; \
 	{ echo "# lab-check $$(date -Is)"; \
 	  if nft list table inet agnoknot_lab >/dev/null 2>&1; then echo "PASS nftables table inet agnoknot_lab is loaded"; \
-	  else echo "FAIL nftables table inet agnoknot_lab is not loaded"; fi; \
+	  else echo "FAIL nftables table inet agnoknot_lab is not loaded: the lab is not isolated, run 'sudo make lab-up'"; \
+	    exit 1; fi; \
 	  docker exec clab-agnoknot-agnoknot python /opt/lab/check.py /work/inventory --vault 10.255.0.5; \
 	} 2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
 

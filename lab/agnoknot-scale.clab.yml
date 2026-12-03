@@ -11,6 +11,9 @@ mgmt:
   ipv6-gw: fd00:255:1::1
 
 topology:
+  # No node starts by itself after a host reboot: the lab runs only after lab-scale-up, behind nftables.
+  defaults:
+    restart-policy: "no"
   groups:
     iol-l3:
       kind: cisco_iol

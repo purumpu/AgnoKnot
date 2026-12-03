@@ -53,5 +53,18 @@ sudo make lab-scale-down
 sudo make lab-unisolate   # прибрати таблицю nftables
 ```
 
-Журнали підготовки (`provision-*.log`) і перевірок (`check-*.log`) — у `lab/logs/`.
+Журнали підготовки (`provision-*.log`), перевірок (`check-*.log`) і збору конфігурацій
+(`collect-*.log`, `running/<пристрій>.cfg`, `sudo make lab-collect`) — у `lab/logs/`.
+
+## Після перезавантаження хоста
+
+Стенд не працює: таблиця nftables не відновлюється, а вузли мають `restart-policy: "no"` і самі
+не стартують. `lab-check` у цьому стані одразу завершується з FAIL. Підняти стенд можна лише
+через `make lab-up`, яка спершу завантажує nftables; зупинені контейнери попереднього запуску
+перед цим прибирає `lab-down`:
+
+```sh
+sudo make lab-down
+sudo make lab-up
+```
 Топологія масштабу генерується: `python lab/gen_scale.py`.

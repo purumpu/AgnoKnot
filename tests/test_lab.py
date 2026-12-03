@@ -6,6 +6,7 @@ import os
 import pwd
 import re
 import stat
+import subprocess
 from collections import Counter
 from pathlib import Path
 
@@ -74,6 +75,31 @@ def test_lab_links_match_model(topology, inventory):
             ends.append(f"{node}:{model_ifname(platform[node], itf)}")
         lab_links.add(frozenset(ends))
     assert lab_links == {frozenset((str(l.a), str(l.b))) for l in model.links}
+
+
+@pytest.mark.parametrize("topology", [t for t, _ in LABS])
+def test_lab_nodes_do_not_restart(topology):
+    """After a host reboot no lab node starts by itself, outside the nftables isolation."""
+    clab = yaml.safe_load((ROOT / "lab" / topology).read_text())["topology"]
+    assert clab["defaults"]["restart-policy"] == "no"
+    for item in [*clab["groups"].values(), *clab["nodes"].values()]:
+        assert "restart-policy" not in item
+
+
+def test_lab_check_stops_without_isolation(tmp_path):
+    """lab-check fails at once if the nftables table is missing and does not touch the lab."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    for tool, body in [("nft", "exit 1"), ("docker", f"touch {tmp_path}/docker-called")]:
+        (fake / tool).write_text(f"#!/bin/sh\n{body}\n")
+        (fake / tool).chmod(0o755)
+    env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}"}
+    run = subprocess.run(["make", "-s", "-C", str(ROOT), "lab-check", f"LOGS={tmp_path}/logs"],
+                         env=env, capture_output=True, text=True)
+    assert run.returncode != 0
+    assert "FAIL nftables table inet agnoknot_lab is not loaded" in run.stdout
+    assert not (tmp_path / "docker-called").exists()
+    assert len(list((tmp_path / "logs").glob("check-*.log"))) == 1
 
 
 @pytest.mark.parametrize("topology", [t for t, _ in LABS])
