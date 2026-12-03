@@ -2,7 +2,8 @@ from ipaddress import IPv4Address, IPv4Network
 
 from agnoknot.model import Endpoint, parse_model
 from agnoknot.verify.graphs import (
-    D, V_w, W, forwarding_graph, h, l2_segments, l3_graph, mu, physical_graph, vlan_graph,
+    D, V_w, W, forwarding_graph, h, l2_segments, l3_graph, mu, next_hops, physical_graph, vlan_graph,
+    vlan_graphs,
 )
 from helpers import interface, model_data, ring, router, switch
 
@@ -138,3 +139,21 @@ def test_unresolved_next_hop():
     m = lpm_model([("r1", "10.9.0.0/16", "192.0.2.1")])
     h_d, unresolved = h(m, IPv4Network("10.9.0.0/16"))
     assert h_d["r1"] is None and unresolved == {"r1": IPv4Address("192.0.2.1")}
+
+
+def test_vlan_graphs_match_vlan_graph(five_nodes_data):
+    """ФВ-4: graphs of all VLANs built in one pass equal the graphs built one by one."""
+    m = parse_model(five_nodes_data)
+    graphs = vlan_graphs(m)
+    assert list(graphs) == W(m)
+    for w, G_w in graphs.items():
+        expected = vlan_graph(m, w)
+        assert set(G_w.nodes) == set(expected.nodes)
+        assert sorted(G_w.edges(keys=True, data="cost")) == sorted(expected.edges(keys=True, data="cost"))
+
+
+def test_next_hops_match_h(five_nodes_data):
+    """ФВ-4: next hops of all prefixes computed together equal h_d of each prefix."""
+    m = parse_model(five_nodes_data)
+    prefixes = D(m) + [IPv4Network("10.0.10.0/24")]
+    assert next_hops(m, prefixes) == {d: h(m, d) for d in prefixes}

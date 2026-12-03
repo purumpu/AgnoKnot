@@ -5,7 +5,7 @@ from __future__ import annotations
 from agnoknot.model import Model, ModelError, parse_model
 from agnoknot.verify.conditions import c1, c2, c3, c4
 from agnoknot.verify.delta import Delta, DeltaError, apply_delta
-from agnoknot.verify.graphs import D, W, h, mu, physical_graph, vlan_graph
+from agnoknot.verify.graphs import D, mu, next_hops, physical_graph, vlan_graphs
 from agnoknot.verify.report import Report, TopologyWarning, Violation
 from agnoknot.verify.stp import B, V_cyc, spanning_tree, stp_warnings
 
@@ -27,16 +27,16 @@ def preflight(current: Model, delta: Delta | None = None) -> Report:
     except ModelError as exc:
         report.violations += [Violation("schema", str(i)) for i in exc.issues]
         return report
-    report.violations += c4(target)
+    graphs = vlan_graphs(target)
+    report.violations += c4(target, graphs)
 
     # c) G' and isolated nodes
     G_new = physical_graph(target)
     report.violations += c1(target, G_new)
 
     # d) VLAN subgraphs, rings and spanning trees
-    report.violations += c2(target)
-    for w in W(target):
-        G_w = vlan_graph(target, w)
+    report.violations += c2(target, graphs)
+    for w, G_w in graphs.items():
         tree = spanning_tree(target, w, G_w)
         report.vlans[w] = {
             "mu": mu(G_w),
@@ -47,9 +47,10 @@ def preflight(current: Model, delta: Delta | None = None) -> Report:
         report.warnings += stp_warnings(target, w, G_w, tree)
 
     # e) forwarding graphs D'_d
-    report.violations += c3(target)
-    for d in D(target):
-        for v, next_hop in sorted(h(target, d)[1].items()):
+    hops = next_hops(target, D(target))
+    report.violations += c3(target, hops)
+    for d in sorted(hops):
+        for v, next_hop in sorted(hops[d][1].items()):
             report.warnings.append(TopologyWarning(
                 "route", f"{v}: next hop {next_hop} for {d} is outside the model", nodes=(v,)
             ))

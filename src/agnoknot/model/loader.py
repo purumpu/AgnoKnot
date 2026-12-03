@@ -82,11 +82,15 @@ def _merge_documents(docs: list[tuple[str, str]]) -> dict[str, Any]:
     return merged
 
 
+@cache
+def validator() -> jsonschema.Draft202012Validator:
+    return jsonschema.Draft202012Validator(schema(), format_checker=jsonschema.FormatChecker())
+
+
 def schema_issues(data: dict[str, Any]) -> list[Issue]:
-    validator = jsonschema.Draft202012Validator(schema(), format_checker=jsonschema.FormatChecker())
     return [
         Issue("schema", err.message, "/".join(str(p) for p in err.absolute_path))
-        for err in sorted(validator.iter_errors(data), key=lambda e: list(map(str, e.absolute_path)))
+        for err in sorted(validator().iter_errors(data), key=lambda e: list(map(str, e.absolute_path)))
     ]
 
 

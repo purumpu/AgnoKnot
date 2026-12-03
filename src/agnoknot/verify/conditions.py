@@ -7,7 +7,7 @@ from ipaddress import IPv4Network
 import networkx as nx
 
 from agnoknot.model import Model, address_conflicts
-from agnoknot.verify.graphs import D, W, h, l2_segments, physical_graph, vlan_graph
+from agnoknot.verify.graphs import D, l2_segments, next_hops, physical_graph, vlan_graphs
 from agnoknot.verify.report import Violation
 from agnoknot.verify.stp import V_cyc, violations_4_14
 
@@ -25,11 +25,11 @@ def c1(model: Model, G: nx.MultiGraph | None = None) -> list[Violation]:
     return [Violation("C1", f"nodes unreachable from {model.control_node}: {', '.join(iso)}", nodes=tuple(iso))]
 
 
-def c2(model: Model) -> list[Violation]:
+def c2(model: Model, graphs: dict[int, nx.MultiGraph] | None = None) -> list[Violation]:
     """Condition (4.14) for every VLAN: each ring node runs STP for that VLAN."""
+    graphs = vlan_graphs(model) if graphs is None else graphs
     found = []
-    for w in W(model):
-        G_w = vlan_graph(model, w)
+    for w, G_w in graphs.items():
         bad = sorted(violations_4_14(model, w, G_w))
         if bad:
             ring = sorted(V_cyc(G_w))
@@ -57,11 +57,12 @@ def forwarding_cycle(h_d: dict[str, str | None]) -> list[str] | None:
     return None
 
 
-def c3(model: Model) -> list[Violation]:
-    """Forwarding graphs D_d contain no cycles."""
+def c3(model: Model, hops: dict | None = None) -> list[Violation]:
+    """Forwarding graphs D_d contain no cycles; hops are next_hops() of the prefixes to check, all of D by default."""
+    hops = next_hops(model, D(model)) if hops is None else hops
     found = []
-    for d in D(model):
-        cycle = forwarding_cycle(h(model, d)[0])
+    for d in sorted(hops):
+        cycle = forwarding_cycle(hops[d][0])
         if cycle:
             found.append(Violation(
                 "C3",
@@ -72,13 +73,13 @@ def c3(model: Model) -> list[Violation]:
     return found
 
 
-def c4(model: Model) -> list[Violation]:
+def c4(model: Model, graphs: dict[int, nx.MultiGraph] | None = None) -> list[Violation]:
     """Addresses are unique, and L3 interfaces of one link-layer segment share a subnet."""
     found = [
         Violation("C4", i.message if i.where in ("interfaces", "devices") else f"{i.where}: {i.message}")
         for i in address_conflicts(model)
     ]
-    for segment in l2_segments(model):
+    for segment in l2_segments(model, graphs):
         nets: dict[IPv4Network, list[str]] = {}
         for ep in segment:
             nets.setdefault(model.interface(ep).ipv4.network, []).append(str(ep))
