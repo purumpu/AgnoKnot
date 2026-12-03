@@ -23,7 +23,8 @@ if [ ! -f "$dir/lab.env" ]; then
     printf 'LAB_INIT_USER=%q\nLAB_INIT_PASSWORD=%q\n' "$user" "$password" > "$dir/lab.env"
 fi
 if [ ! -f "$dir/netops_password" ]; then
-    tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 24 > "$dir/netops_password"
+    python3 -c 'import secrets, string; a = string.ascii_letters + string.digits
+print("".join(secrets.choice(a) for _ in range(24)), end="")' > "$dir/netops_password"
 fi
 if [ ! -f "$dir/netops_key" ]; then
     ssh-keygen -q -t rsa -b 3072 -N '' -C netops -f "$dir/netops_key"

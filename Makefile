@@ -23,6 +23,7 @@ TOPO       := lab/agnoknot.clab.yml
 SCALE_TOPO := lab/agnoknot-scale.clab.yml
 LOGS       := lab/logs
 VAULT_ADDR := http://10.255.0.5:8200
+VAULT_UID  ?= 100
 STAMP       = $(shell date +%Y%m%d-%H%M%S)
 
 # Secrets go to docker exec through the environment of the docker client only.
@@ -38,8 +39,8 @@ define provision
 		2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
 endef
 
-.PHONY: lab-secrets lab-build lab-isolate lab-unisolate lab-up lab-down lab-check lab-scale-up lab-scale-down \
-	secrets-present
+.PHONY: lab-secrets lab-build lab-isolate lab-unisolate lab-up lab-provision lab-down lab-check \
+	lab-scale-up lab-scale-down secrets-present vault-data
 
 lab-secrets:
 	lab/scripts/secrets.sh $(LAB_SECRETS)
@@ -60,14 +61,25 @@ lab-isolate:
 lab-unisolate:
 	nft delete table inet agnoknot_lab || true
 
-lab-up: secrets-present lab-isolate
+# The Vault container runs as uid VAULT_UID and must own its storage directory.
+vault-data:
+	mkdir -p $(LAB_SECRETS)/vault-data
+	chown -R $(VAULT_UID):$$(id -g $(LAB_OWNER)) $(LAB_SECRETS)/vault-data
+	chmod 770 $(LAB_SECRETS)/vault-data
+
+lab-up: secrets-present vault-data lab-isolate
 	@mkdir -p $(LOGS)
 	containerlab deploy -t $(TOPO)
+	$(MAKE) --no-print-directory lab-provision
+
+# Steps after deploy; can be repeated on a running topology.
+lab-provision: secrets-present
+	@mkdir -p $(LOGS)
 	for itf in eth1 eth2; do \
 		containerlab tools netem set -n clab-agnoknot-wan1 -i $$itf \
 			--delay $(NETEM_DELAY) --jitter $(NETEM_JITTER) --loss $(NETEM_LOSS); \
 	done
-	python3 lab/scripts/vault_init.py $(VAULT_ADDR) $(LAB_SECRETS)
+	python3 lab/scripts/vault_init.py $(VAULT_ADDR) $(LAB_SECRETS) $(LAB_OWNER)
 	@$(call provision,clab-agnoknot-agnoknot,agnoknot,vault)
 
 lab-down:

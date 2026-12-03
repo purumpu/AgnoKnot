@@ -43,7 +43,8 @@ netem на обох WAN-лінках wan1 (eth1, eth2): `NETEM_DELAY`, `NETEM_JI
 ```sh
 make lab-secrets          # один раз, без sudo: ключ, пароль netops, початковий вхід образів
 sudo make lab-build       # поки є інтернет: образи FRR і системи
-sudo make lab-up          # ізоляція, розгортання, netem, Vault, netops
+sudo make lab-up          # vault-data, ізоляція, розгортання, далі lab-provision
+sudo make lab-provision   # лише кроки після deploy на запущеній топології: netem, Vault, netops
 sudo make lab-check       # ізоляція і SSH на всіх вузлах -> lab/logs/check-*.log
 sudo make lab-down
 

@@ -1,7 +1,11 @@
 """The containerlab topologies match the models they are described by."""
 
 import importlib.util
+import json
+import os
+import pwd
 import re
+import stat
 from collections import Counter
 from pathlib import Path
 
@@ -95,6 +99,57 @@ def test_routeros_commands():
     assert 'password="pw-placeholder"' in lines[0] and "/user set" in lines[0]
     assert lines[1:] == ["/user ssh-keys remove [find user=netops]",
                          '/user ssh-keys add user=netops key="ssh-rsa AAAA netops"']
+
+
+class FakeVault:
+    """Answers the three Vault endpoints used by vault_init.py."""
+
+    def __init__(self, initialized: bool):
+        self.initialized, self.sealed, self.calls = initialized, True, []
+
+    def __call__(self, url, method="GET", body=None):
+        endpoint = url.rsplit("/v1/", 1)[1]
+        self.calls.append(endpoint)
+        if endpoint == "sys/init":
+            self.initialized = True
+            return 200, {"keys": ["k-hex"], "keys_base64": ["k-b64"], "root_token": "t-placeholder"}
+        if endpoint == "sys/unseal":
+            self.sealed = body["key"] != "k-b64"
+            return 200, {"sealed": self.sealed}
+        return 200, {"initialized": self.initialized, "sealed": self.sealed}
+
+
+def test_vault_is_initialized_once_and_unsealed(tmp_path, monkeypatch):
+    """ФВ-14: the first run saves the init response (mode 600) and unseals with keys_base64."""
+    vault_init = lab_script("vault_init")
+    fake = FakeVault(initialized=False)
+    monkeypatch.setattr(vault_init, "call", fake)
+    owner = pwd.getpwuid(os.getuid()).pw_name
+    assert vault_init.main("http://vault", str(tmp_path), owner) == 0
+    saved = tmp_path / "vault-init.json"
+    assert json.loads(saved.read_text())["root_token"] == "t-placeholder"
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+    assert "sys/init" in fake.calls and not fake.sealed
+
+
+def test_vault_rerun_uses_saved_keys(tmp_path, monkeypatch):
+    """ФВ-14: an initialized Vault is not initialized again; the saved key unseals it."""
+    vault_init = lab_script("vault_init")
+    (tmp_path / "vault-init.json").write_text(json.dumps({"keys_base64": ["k-b64"], "root_token": "t"}))
+    fake = FakeVault(initialized=True)
+    monkeypatch.setattr(vault_init, "call", fake)
+    assert vault_init.main("http://vault", str(tmp_path)) == 0
+    assert "sys/init" not in fake.calls and not fake.sealed
+
+
+def test_vault_without_saved_keys_is_an_error(tmp_path, monkeypatch):
+    """ФВ-14: an initialized Vault without vault-init.json, or the reverse, stops with an error."""
+    vault_init = lab_script("vault_init")
+    monkeypatch.setattr(vault_init, "call", FakeVault(initialized=True))
+    assert vault_init.main("http://vault", str(tmp_path)) == 1
+    (tmp_path / "vault-init.json").write_text("{}")
+    monkeypatch.setattr(vault_init, "call", FakeVault(initialized=False))
+    assert vault_init.main("http://vault", str(tmp_path)) == 1
 
 
 def test_scale_files_are_generated():
