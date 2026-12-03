@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 
 import networkx as nx
 
@@ -151,6 +151,34 @@ def l3_graph(model: Model) -> nx.Graph:
 def D(model: Model) -> list[IPv4Network]:
     """Destination prefixes of static routes."""
     return sorted({r.prefix for r in model.static_routes})
+
+
+def _l3_state(model: Model) -> dict[tuple[str, str], IPv4Interface]:
+    return {
+        (dev.name, itf.name): itf.ipv4
+        for dev in model.devices.values()
+        for itf in dev.interfaces.values()
+        if itf.ipv4 is not None and itf.enabled
+    }
+
+
+def D_delta(current: Model, target: Model) -> list[IPv4Network]:
+    """Prefixes d of D(M') whose h_d may differ between M and M'.
+
+    h_d(v) depends only on the connected networks and static routes of v that cover d and on the
+    owner of the chosen next hop. So d is affected only if it lies inside the prefix of an added or
+    removed route, inside an old or new subnet of a changed L3 interface, or inside the prefix of
+    a route whose next hop is an old or new address of such an interface.
+    """
+    old_if, new_if = _l3_state(current), _l3_state(target)
+    changed = [a for key in old_if.keys() | new_if.keys() if old_if.get(key) != new_if.get(key)
+               for a in (old_if.get(key), new_if.get(key)) if a is not None]
+    addresses = {a.ip for a in changed}
+    old_routes, new_routes = set(current.static_routes), set(target.static_routes)
+    covering = {a.network for a in changed}
+    covering |= {r.prefix for r in old_routes ^ new_routes}
+    covering |= {r.prefix for r in old_routes | new_routes if r.next_hop in addresses}
+    return [d for d in D(target) if any(d.subnet_of(p) for p in covering)]
 
 
 def address_owner(model: Model) -> dict[IPv4Address, str]:

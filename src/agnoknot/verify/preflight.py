@@ -5,13 +5,19 @@ from __future__ import annotations
 from agnoknot.model import Model, ModelError, parse_model
 from agnoknot.verify.conditions import c1, c2, c3, c4
 from agnoknot.verify.delta import Delta, DeltaError, apply_delta
-from agnoknot.verify.graphs import D, mu, next_hops, physical_graph, vlan_graphs
+from agnoknot.verify.graphs import D, D_delta, mu, next_hops, physical_graph, vlan_graphs
 from agnoknot.verify.report import Report, TopologyWarning, Violation
 from agnoknot.verify.stp import B, V_cyc, spanning_tree, stp_warnings
 
 
-def preflight(current: Model, delta: Delta | None = None) -> Report:
-    """Decide whether Delta may be deployed: Valid(Delta) = C1 and C2 and C3 and C4."""
+def preflight(current: Model, delta: Delta | None = None, full: bool = False) -> Report:
+    """Decide whether Delta may be deployed: Valid(Delta) = C1 and C2 and C3 and C4.
+
+    By default C3 and the route warnings are checked incrementally, only for the prefixes D_delta
+    whose forwarding graphs Delta can change; for the other prefixes D'_d = D_d. The decision then
+    equals that of the full check provided the current model was admitted, i.e. satisfies C3.
+    With full=True, or without Delta, every prefix of D(M') is checked.
+    """
     report = Report()
 
     # a) target model M' = M + Delta
@@ -47,7 +53,8 @@ def preflight(current: Model, delta: Delta | None = None) -> Report:
         report.warnings += stp_warnings(target, w, G_w, tree)
 
     # e) forwarding graphs D'_d
-    hops = next_hops(target, D(target))
+    prefixes = D(target) if full or not delta else D_delta(current, target)
+    hops = next_hops(target, prefixes)
     report.violations += c3(target, hops)
     for d in sorted(hops):
         for v, next_hop in sorted(hops[d][1].items()):

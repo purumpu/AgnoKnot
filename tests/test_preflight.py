@@ -1,7 +1,11 @@
 import json
+from pathlib import Path
 
-from agnoknot.model import parse_model
-from agnoknot.verify import AttrChange, Delta, preflight
+import pytest
+
+from agnoknot.model import load_model, parse_model
+from agnoknot.verify import AttrChange, Delta, apply_delta, load_delta, preflight
+from agnoknot.verify.graphs import D_delta
 from helpers import interface
 
 
@@ -70,3 +74,43 @@ def test_report_serialization(five_nodes_data):
     assert report.to_text().splitlines() == [
         "Decision: rejected", "Violations:", "  C1: nodes unreachable from v1: v5",
     ]
+
+
+CHANGES = sorted((Path(__file__).parent / "data" / "changes").glob("*.yaml"))
+
+
+@pytest.mark.parametrize("path", CHANGES, ids=lambda p: p.stem)
+def test_incremental_and_full_checks_agree(five_nodes_path, path):
+    """ФВ-5, НФВ-2: the incremental check of a change gives the same decision as the full one."""
+    M = load_model(five_nodes_path)
+    delta = load_delta(path)
+    incremental, full = preflight(M, delta), preflight(M, delta, full=True)
+    assert incremental.valid == full.valid
+    assert incremental.violations == full.violations
+
+
+def d_delta(data: dict, *changes: AttrChange) -> list[str]:
+    target = apply_delta(data, Delta(Phi=list(changes)))
+    return [str(d) for d in D_delta(parse_model(data), parse_model(target, check_addresses=False))]
+
+
+def test_D_delta(five_nodes_data):
+    """ФВ-5, НФВ-2: D_delta holds the prefixes whose next hops a change can affect."""
+    assert d_delta(five_nodes_data, AttrChange("device", device="v3", set={"stp": {"mode": "none"}})) == []
+    assert d_delta(five_nodes_data, AttrChange("interface", device="v5", interface="eth1",
+                                               set={"ipv4": "10.0.10.6/24"})) == ["10.0.50.0/24"]
+    assert d_delta(five_nodes_data, AttrChange("interface", device="v5", interface="lo",
+                                               set={"enabled": False})) == ["10.0.50.0/24"]
+    default = AttrChange("route", route={"device": "v2", "prefix": "0.0.0.0/0", "next_hop": "10.0.10.1"})
+    assert d_delta(five_nodes_data, default) == ["0.0.0.0/0", "10.0.50.0/24"]
+
+
+def test_incremental_check_skips_untouched_prefixes(five_nodes_data):
+    """НФВ-2: a loop on a prefix the change does not touch is found only by the full check."""
+    five_nodes_data["static_routes"].append({"device": "v5", "prefix": "10.0.70.0/24", "next_hop": "10.0.10.1"})
+    five_nodes_data["static_routes"].append({"device": "v1", "prefix": "10.0.70.0/24", "next_hop": "10.0.10.5"})
+    M = parse_model(five_nodes_data)
+    delta = Delta(Phi=[AttrChange("device", device="v3", set={"stp": {"priority": 4096}})])
+    assert preflight(M, delta).valid
+    assert preflight(M, delta, full=True).failed() == {"C3"}
+    assert preflight(M).failed() == {"C3"}

@@ -50,11 +50,14 @@ def verify(
     change: Annotated[Optional[Path], typer.Option(help="Change file Delta applied to the model.")] = None,
     base: Annotated[str, typer.Option(help="Git commit the working model is compared with.")] = "HEAD",
     json: Annotated[bool, typer.Option("--json", help="Print the report as JSON.")] = False,
+    full: Annotated[bool, typer.Option(
+        "--full", help="Check forwarding loops for every prefix, not only those Delta touches.")] = False,
 ):
     """Pre-flight check of a change: Valid(Delta) = C1 and C2 and C3 and C4.
 
     By default Delta is the difference between the model in commit BASE and the working copy;
     with --change Delta is read from a file and applied to the working model.
+    Forwarding loops (C3) are checked only for prefixes the change touches, unless --full is given.
     """
     try:
         if change is not None:
@@ -67,7 +70,7 @@ def verify(
     except (DeltaError, OSError) as exc:
         raise fail(f"Cannot read the change: {exc}")
 
-    report = preflight(current, delta)
+    report = preflight(current, delta, full=full)
     if json:
         typer.echo(report.to_json())
     else:

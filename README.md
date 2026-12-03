@@ -22,6 +22,7 @@ agnoknot validate                          # схема, ідентифікат�
 agnoknot verify                            # зміна між HEAD і робочою копією inventory/
 agnoknot verify --base main~1 --json       # те саме відносно іншого коміту, звіт у JSON
 agnoknot verify --change change.yaml       # зміна Δ з файлу
+agnoknot verify --full                     # C3 для всіх префіксів, а не лише зачеплених зміною
 agnoknot render -o build/                  # цільові конфігурації <device>.cfg
 agnoknot diff running/ -d core1            # поточні конфігурації з running/ проти цільових
 ```

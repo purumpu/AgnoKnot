@@ -65,6 +65,14 @@ def test_verify_change_file():
     assert "Decision: rejected" in result.output and "C1:" in result.output
 
 
+@pytest.mark.parametrize("mode", [[], ["--full"]])
+def test_verify_forwarding_loop_in_both_modes(mode):
+    """ФВ-5, НФВ-2: a forwarding loop is found by the incremental and by the full check."""
+    result = run("verify", "-m", DATA / "five_nodes.yaml", "--change", DATA / "changes" / "mutual_routes.yaml", *mode)
+    assert result.exit_code == 1
+    assert "C3: prefix 10.0.70.0/24" in result.output
+
+
 def test_verify_base_admits_unchanged_model(repo):
     """ФВ-3, ФВ-6: the working copy equal to HEAD is an empty, admitted change."""
     result = run("verify", "-m", repo / "inventory")
