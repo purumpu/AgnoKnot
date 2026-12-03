@@ -47,7 +47,7 @@ def load_lab(topology: str, inventory: str):
 
 @pytest.mark.parametrize("topology, inventory", LABS)
 def test_lab_nodes_match_model(topology, inventory):
-    """ФВ-1: every device of the model is a lab node with the management address of the model."""
+    """Every device of the model is a lab node with the management address of the model."""
     clab, model = load_lab(topology, inventory)
     nodes, groups = clab["topology"]["nodes"], clab["topology"]["groups"]
     kinds = {"ios": "cisco_iol", "routeros": "mikrotik_chr", "linux": "linux"}
@@ -64,7 +64,7 @@ def test_lab_nodes_match_model(topology, inventory):
 
 @pytest.mark.parametrize("topology, inventory", LABS)
 def test_lab_links_match_model(topology, inventory):
-    """ФВ-1: lab links are the physical links of the model, with containerlab interface names."""
+    """Lab links are the physical links of the model, with containerlab interface names."""
     clab, model = load_lab(topology, inventory)
     platform = {n: d.platform for n, d in model.devices.items()}
     lab_links = set()
@@ -111,7 +111,7 @@ def test_lab_has_no_credentials(topology):
 
 
 def test_ios_commands():
-    """ФВ-14: netops gets a password and the key body split into IOS key-string lines."""
+    """User netops gets a password and the key body split into IOS key-string lines."""
     body = "A" * 100
     lines = lab_script("provision").ios_commands("pw-placeholder", f"ssh-rsa {body} netops")
     assert lines[0] == "username netops privilege 15 secret pw-placeholder"
@@ -120,7 +120,7 @@ def test_ios_commands():
 
 
 def test_routeros_commands():
-    """ФВ-14: netops is created or updated and its key replaced, so provisioning can be repeated."""
+    """User netops is created or updated and its key replaced, so provisioning can be repeated."""
     lines = lab_script("provision").routeros_commands("pw-placeholder", "ssh-rsa AAAA netops\n")
     assert 'password="pw-placeholder"' in lines[0] and "/user set" in lines[0]
     assert lines[1:] == ["/user ssh-keys remove [find user=netops]",
@@ -172,7 +172,7 @@ class FakeVault:
 
 
 def test_vault_is_initialized_once_and_unsealed(tmp_path, monkeypatch):
-    """ФВ-14: the first run saves the init response (mode 600) and unseals with keys_base64."""
+    """The first run saves the init response (mode 600) and unseals with keys_base64."""
     vault_init = lab_script("vault_init")
     fake = FakeVault(initialized=False)
     monkeypatch.setattr(vault_init, "call", fake)
@@ -185,7 +185,7 @@ def test_vault_is_initialized_once_and_unsealed(tmp_path, monkeypatch):
 
 
 def test_vault_rerun_uses_saved_keys(tmp_path, monkeypatch):
-    """ФВ-14: an initialized Vault is not initialized again; the saved key unseals it."""
+    """An initialized Vault is not initialized again; the saved key unseals it."""
     vault_init = lab_script("vault_init")
     (tmp_path / "vault-init.json").write_text(json.dumps({"keys_base64": ["k-b64"], "root_token": "t"}))
     fake = FakeVault(initialized=True)
@@ -195,7 +195,7 @@ def test_vault_rerun_uses_saved_keys(tmp_path, monkeypatch):
 
 
 def test_vault_without_saved_keys_is_an_error(tmp_path, monkeypatch):
-    """ФВ-14: an initialized Vault without vault-init.json, or the reverse, stops with an error."""
+    """An initialized Vault without vault-init.json, or the reverse, stops with an error."""
     vault_init = lab_script("vault_init")
     monkeypatch.setattr(vault_init, "call", FakeVault(initialized=True))
     assert vault_init.main("http://vault", str(tmp_path)) == 1
@@ -205,7 +205,7 @@ def test_vault_without_saved_keys_is_an_error(tmp_path, monkeypatch):
 
 
 def test_scale_files_are_generated():
-    """ФВ-1: inventory-scale/ and the scale topology are exactly what lab/gen_scale.py produces."""
+    """inventory-scale/ and the scale topology are exactly what lab/gen_scale.py produces."""
     gen = lab_script("gen_scale")
     for name, text in gen.model_files().items():
         assert (ROOT / "inventory-scale" / name).read_text() == text, name
@@ -213,7 +213,7 @@ def test_scale_files_are_generated():
 
 
 def test_scale_model_is_admitted():
-    """ФВ-5: the scale model has 50 FRR and 2 IOL nodes and passes C1-C4 for every prefix."""
+    """The scale model has 50 FRR and 2 IOL nodes and passes C1-C4 for every prefix."""
     model = load_model(ROOT / "inventory-scale")
     assert Counter(d.platform for d in model.devices.values()) == {"linux": 50, "ios": 2}
     report = preflight(model, full=True)

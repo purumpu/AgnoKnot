@@ -1,4 +1,4 @@
-"""Graphs of the three levels built from the model (report, 4.2-4.3; ФВ-4)."""
+"""Graphs of the three levels built from the model (report, 4.2-4.3)."""
 
 from __future__ import annotations
 

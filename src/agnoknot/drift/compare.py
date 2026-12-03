@@ -1,4 +1,4 @@
-"""Comparison of the current and the intended configuration (Dry-Run ФВ-8, drift ФВ-11, ФВ-12)."""
+"""Comparison of the current and the intended configuration (Dry-Run and drift)."""
 
 from __future__ import annotations
 

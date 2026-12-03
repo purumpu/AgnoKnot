@@ -14,19 +14,19 @@ def tree_of(data, w=10):
 
 
 def test_bridge_identifier(five_nodes_data):
-    """ФВ-5: b(v) = (pi(v), MAC(v)), the name replaces a missing MAC."""
+    """b(v) = (pi(v), MAC(v)), the name replaces a missing MAC."""
     m = parse_model(five_nodes_data)
     assert b(m, "v1") == (4096, "00:00:00:00:00:01")
     assert b(m, "v5") == (32768, "v5")
 
 
 def test_bridges_of_example(five_nodes_data):
-    """ФВ-5: the only critical link of the example is (v4, v5)."""
+    """The only critical link of the example is (v4, v5)."""
     assert B(physical_graph(parse_model(five_nodes_data))) == {"v4:ether3--v5:eth1"}
 
 
 def test_cyclic_edges_and_nodes():
-    """ФВ-5: E_w^cyc and V_w^cyc by (4.10) exclude bridges of G_w."""
+    """E_w^cyc and V_w^cyc by (4.10) exclude bridges of G_w."""
     data = ring(4)
     data["devices"].append(switch("tail", ["p1"], mode="none"))
     data["devices"][0]["interfaces"].append({"name": "p3", "mode": "trunk", "vlans": [10]})
@@ -38,7 +38,7 @@ def test_cyclic_edges_and_nodes():
 
 
 def test_spanning_tree_of_example(five_nodes_data):
-    """ФВ-5: root v1 by (4.11), v4 reaches it through v2, link (v3, v4) is blocked."""
+    """Root v1 by (4.11), v4 reaches it through v2, link (v3, v4) is blocked."""
     m, G_w, tree = tree_of(five_nodes_data)
     assert tree.roots == ["v1"]
     assert tree.delta == {"v1": 0, "v2": 20000, "v3": 20000, "v4": 40000}
@@ -47,14 +47,14 @@ def test_spanning_tree_of_example(five_nodes_data):
 
 
 def test_equal_cost_tie_prefers_lower_bridge_id(five_nodes_data):
-    """ФВ-5: with equal root path costs the neighbour with the lower bridge id wins."""
+    """With equal root path costs the neighbour with the lower bridge id wins."""
     device(five_nodes_data, "v3")["stp"]["bridge_mac"] = "00:00:00:00:00:00"
     _, _, tree = tree_of(five_nodes_data)
     assert tree.blocked == {"v2:Ethernet0/2--v4:ether1"}
 
 
 def test_lower_cost_path_wins(five_nodes_data):
-    """ФВ-5: delta(v) by (4.12) follows the cheapest path to the root."""
+    """delta(v) by (4.12) follows the cheapest path to the root."""
     five_nodes_data["links"][0]["stp_cost"] = 100000
     _, _, tree = tree_of(five_nodes_data)
     assert tree.delta["v2"] == 60000
@@ -62,7 +62,7 @@ def test_lower_cost_path_wins(five_nodes_data):
 
 
 def test_root_per_component():
-    """ФВ-5: a disconnected STP domain has one root per component."""
+    """A disconnected STP domain has one root per component."""
     data = ring(3)
     data["devices"] += [switch("x", ["p1"], priority=4096), switch("y", ["p1"])]
     data["links"].append({"a": "x:p1", "b": "y:p1"})
@@ -72,7 +72,7 @@ def test_root_per_component():
 
 @pytest.mark.parametrize("seed", range(20))
 def test_blocked_count_equals_mu(seed):
-    """ФВ-5: with STP on all nodes |E_w minus T_w| = mu(G_w), formula (4.13)."""
+    """With STP on all nodes |E_w minus T_w| = mu(G_w), formula (4.13)."""
     g = nx.gnm_random_graph(12, 20, seed=seed)
     devices = [switch(f"n{v}", [f"p{u}" for u in g[v]], priority=4096 * (v % 3)) for v in g]
     links = [(f"n{u}:p{v}", f"n{v}:p{u}") for u, v in g.edges()]
@@ -88,7 +88,7 @@ def test_blocked_count_equals_mu(seed):
 
 
 def test_ring_node_without_stp_violates_4_14():
-    """ФВ-5: a ring node with sigma_w(v) = 0 violates condition (4.14)."""
+    """A ring node with sigma_w(v) = 0 violates condition (4.14)."""
     data = ring(4)
     data["devices"][2]["stp"]["mode"] = "none"
     m = parse_model(data)
@@ -96,7 +96,7 @@ def test_ring_node_without_stp_violates_4_14():
 
 
 def test_node_outside_ring_may_run_without_stp():
-    """ФВ-5: nodes outside V_w^cyc need no STP."""
+    """Nodes outside V_w^cyc need no STP."""
     data = ring(3)
     data["devices"].append(switch("tail", ["p1"], mode="none"))
     data["devices"][0]["interfaces"].append({"name": "p3", "mode": "trunk", "vlans": [10]})
@@ -106,7 +106,7 @@ def test_node_outside_ring_may_run_without_stp():
 
 
 def test_vlan_without_stp_flag_violates_4_14():
-    """ФВ-5: a VLAN excluded from STP leaves its rings unprotected."""
+    """A VLAN excluded from STP leaves its rings unprotected."""
     data = ring(3)
     data["vlans"][0]["stp"] = False
     m = parse_model(data)
@@ -114,7 +114,7 @@ def test_vlan_without_stp_flag_violates_4_14():
 
 
 def test_parallel_links_need_stp_unless_aggregated():
-    """ФВ-5: plain parallel links form a ring, an aggregated channel does not."""
+    """Plain parallel links form a ring, an aggregated channel does not."""
     devices = [switch("a", ["p1", "p2"], mode="none"), switch("b", ["p1", "p2"], mode="none")]
     plain = parse_model(model_data(devices, [("a:p1", "b:p1"), ("a:p2", "b:p2")]))
     lag = parse_model(model_data(devices, [("a:p1", "b:p1", {"lag": "po1"}), ("a:p2", "b:p2", {"lag": "po1"})]))
@@ -128,12 +128,12 @@ def warnings_of(data, w=10):
 
 
 def test_no_warnings_for_example(five_nodes_data):
-    """ФВ-5: the example (designated root v1, MSTP with RSTP) gives no STP warnings."""
+    """The example (designated root v1, MSTP with RSTP) gives no STP warnings."""
     assert warnings_of(five_nodes_data) == []
 
 
 def test_unexpected_root_warning(five_nodes_data):
-    """ФВ-5: equal priorities make another bridge the root; a warning names it (scenario 3)."""
+    """Equal priorities make another bridge the root; a warning names it (scenario 3)."""
     device(five_nodes_data, "v1")["stp"]["priority"] = 32768
     device(five_nodes_data, "v1")["stp"]["bridge_mac"] = "00:00:00:00:00:09"
     found = warnings_of(five_nodes_data)
@@ -142,7 +142,7 @@ def test_unexpected_root_warning(five_nodes_data):
 
 
 def test_mixed_modes_warning(five_nodes_data):
-    """ФВ-5: PVST+ and RSTP in one ring give a warning."""
+    """PVST+ and RSTP in one ring give a warning."""
     device(five_nodes_data, "v1")["stp"]["mode"] = "pvst"
     device(five_nodes_data, "v2")["stp"]["mode"] = "pvst"
     found = warnings_of(five_nodes_data)
@@ -151,7 +151,7 @@ def test_mixed_modes_warning(five_nodes_data):
 
 
 def test_blocked_faster_link_warning(five_nodes_data):
-    """ФВ-5: a blocked link faster than an active one in the same ring gives a warning."""
+    """A blocked link faster than an active one in the same ring gives a warning."""
     five_nodes_data["links"][3]["speed"] = 10000
     five_nodes_data["links"][3]["stp_cost"] = 20000
     found = warnings_of(five_nodes_data)

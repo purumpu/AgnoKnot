@@ -1,4 +1,4 @@
-"""Generation of device configurations from platform templates (ФВ-7)."""
+"""Generation of device configurations from platform templates."""
 
 from __future__ import annotations
 

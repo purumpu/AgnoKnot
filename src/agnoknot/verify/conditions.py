@@ -1,4 +1,4 @@
-"""Admission conditions C1-C4 (report, 4.3-4.5; ФВ-5)."""
+"""Admission conditions C1-C4 (report, 4.3-4.5)."""
 
 from __future__ import annotations
 

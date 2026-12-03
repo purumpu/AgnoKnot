@@ -1,4 +1,4 @@
-"""Pre-flight check of a change, steps a)-g) of the algorithm in subsection 4.6 (ФВ-4-ФВ-6)."""
+"""Pre-flight check of a change, steps a)-g) of the algorithm in subsection 4.6."""
 
 from __future__ import annotations
 

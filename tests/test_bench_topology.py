@@ -13,7 +13,7 @@ from agnoknot.verify.graphs import D, D_delta
 
 @pytest.mark.parametrize("n", [50, 123])
 def test_synthetic_topology_is_admitted(n):
-    """ФВ-5: the benchmark topology has n nodes, STP rings in every VLAN, and its change passes Valid(Delta)."""
+    """The benchmark topology has n nodes, STP rings in every VLAN, and its change passes Valid(Delta)."""
     data = generate(n)
     model = parse_model(data)
     delta = Delta.from_dict(change(data))
@@ -25,7 +25,7 @@ def test_synthetic_topology_is_admitted(n):
 
 
 def test_fixed_series_and_touched_prefix():
-    """НФВ-2: with 15 pods |W| = 30 and |D| = 31 for any n; the change touches one prefix."""
+    """With 15 pods |W| = 30 and |D| = 31 for any n; the change touches one prefix."""
     data = generate(300, pod_count=15)
     model = parse_model(data)
     target = parse_model(apply_delta(data, Delta.from_dict(change(data))))

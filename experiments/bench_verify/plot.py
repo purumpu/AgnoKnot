@@ -47,7 +47,7 @@ def main() -> None:
                         textcoords="offset points", color=INK, fontsize=8.5, va="center")
 
     ax.axhline(LIMIT_S, color=INK_2, linewidth=1.2, linestyle=":", zorder=2)
-    ax.annotate("НФВ-2: ≤ 1 с", (0, LIMIT_S), xytext=(4, 4), textcoords="offset points",
+    ax.annotate("межа: ≤ 1 с", (0, LIMIT_S), xytext=(4, 4), textcoords="offset points",
                 color=INK_2, fontsize=9, va="bottom")
 
     ax.set_xlabel("кількість вузлів n", color=INK_2)

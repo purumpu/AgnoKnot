@@ -1,4 +1,4 @@
-"""Verification report: violated conditions and warnings (ФВ-6)."""
+"""Verification report: violated conditions and warnings."""
 
 from __future__ import annotations
 

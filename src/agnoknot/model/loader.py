@@ -1,4 +1,4 @@
-"""Loading the model from YAML and validating it against the JSON Schema (ФВ-1, ФВ-2)."""
+"""Loading the model from YAML and validating it against the JSON Schema."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def read_yaml(path: str | Path) -> dict[str, Any]:
 
 
 def read_yaml_at(path: str | Path, ref: str) -> dict[str, Any]:
-    """Read the model files at `path` as they are in Git commit `ref` (ФВ-3)."""
+    """Read the model files at `path` as they are in Git commit `ref`."""
     path = Path(path).resolve()
     workdir = path if path.is_dir() else path.parent
     top = Path(_git(workdir, "rev-parse", "--show-toplevel").strip())

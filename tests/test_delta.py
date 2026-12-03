@@ -9,7 +9,7 @@ from helpers import device, interface
 
 
 def test_load_delta(tmp_path):
-    """ФВ-6: Delta = (E+, E-, Phi) is read from YAML."""
+    """Delta = (E+, E-, Phi) is read from YAML."""
     path = tmp_path / "change.yaml"
     path.write_text(yaml.safe_dump({
         "links_added": [{"a": "v1:Ethernet0/3", "b": "v4:ether4"}],
@@ -28,7 +28,7 @@ def test_load_delta(tmp_path):
 
 
 def test_delta_rejects_unknown_sections():
-    """ФВ-6: malformed change descriptions are rejected."""
+    """Malformed change descriptions are rejected."""
     with pytest.raises(DeltaError):
         Delta.from_dict({"links_changed": []})
     with pytest.raises(DeltaError):
@@ -36,14 +36,14 @@ def test_delta_rejects_unknown_sections():
 
 
 def test_apply_does_not_modify_current(five_nodes_data):
-    """ФВ-6: the current model stays intact when Delta is applied."""
+    """The current model stays intact when Delta is applied."""
     before = copy.deepcopy(five_nodes_data)
     apply_delta(five_nodes_data, Delta(E_minus=[{"a": "v4:ether3", "b": "v5:eth1"}]))
     assert five_nodes_data == before
 
 
 def test_apply_links(five_nodes_data):
-    """ФВ-6: E- removes links in either orientation, E+ adds them."""
+    """E- removes links in either orientation, E+ adds them."""
     target = apply_delta(five_nodes_data, Delta(
         E_minus=[{"a": "v5:eth1", "b": "v4:ether3"}],
         E_plus=[{"a": "v1:Vlan10", "b": "v5:lo"}],
@@ -61,13 +61,13 @@ def test_apply_links(five_nodes_data):
                           remove=True)]),
 ])
 def test_apply_rejects_inconsistent_delta(five_nodes_data, delta):
-    """ФВ-6: Delta that refers to missing or existing objects inconsistently is an error."""
+    """Delta that refers to missing or existing objects inconsistently is an error."""
     with pytest.raises(DeltaError):
         apply_delta(five_nodes_data, delta)
 
 
 def test_apply_attributes(five_nodes_data):
-    """ФВ-6: Phi updates, creates and removes devices, interfaces, VLANs, routes and sections."""
+    """Phi updates, creates and removes devices, interfaces, VLANs, routes and sections."""
     route = {"device": "v1", "prefix": "10.0.50.0/24", "next_hop": "10.0.10.5"}
     target = apply_delta(five_nodes_data, Delta(Phi=[
         AttrChange("device", device="v3", set={"stp": {"mode": "none"}}),
@@ -97,7 +97,7 @@ def normalized(data):
 
 
 def test_diff_round_trip(five_nodes_data):
-    """ФВ-6: Delta computed from two model versions turns the old one into the new one."""
+    """Delta computed from two model versions turns the old one into the new one."""
     new = copy.deepcopy(five_nodes_data)
     device(new, "v3")["stp"] = {"mode": "rstp", "priority": 4096}
     device(new, "v2")["stp"].pop("bridge_mac")
@@ -120,7 +120,7 @@ def test_diff_round_trip(five_nodes_data):
 
 
 def test_diff_removes_device(five_nodes_data):
-    """ФВ-6: removing a device yields its links in E- and a removal in Phi."""
+    """Removing a device yields its links in E- and a removal in Phi."""
     new = copy.deepcopy(five_nodes_data)
     new["devices"] = [d for d in new["devices"] if d["name"] != "v5"]
     new["links"].pop(4)

@@ -1,4 +1,4 @@
-"""Normalization of device configurations before comparison (report, 5.3; ФВ-12)."""
+"""Normalization of device configurations before comparison (report, 5.3)."""
 
 from __future__ import annotations
 

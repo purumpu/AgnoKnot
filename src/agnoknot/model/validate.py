@@ -1,4 +1,4 @@
-"""Uniqueness and referential checks of the model (ФВ-2)."""
+"""Uniqueness and referential checks of the model."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def check_identifiers(data: dict[str, Any]) -> list[Issue]:
 
 
 def address_conflicts(model: Model) -> list[Issue]:
-    """Duplicate or unusable addresses in the network (ФВ-2, part of C4)."""
+    """Duplicate or unusable addresses in the network (part of C4)."""
     issues: list[Issue] = []
     owners: dict[IPv4Address, list[str]] = defaultdict(list)
     for dev in model.devices.values():

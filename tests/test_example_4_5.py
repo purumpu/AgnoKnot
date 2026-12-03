@@ -23,7 +23,7 @@ def check(M, change):
 
 
 def test_adjacency_matrix(M):
-    """ФВ-4: G of the example has adjacency matrix (4.16) and mu = 5 - 5 + 1 = 1."""
+    """G of the example has adjacency matrix (4.16) and mu = 5 - 5 + 1 = 1."""
     G = physical_graph(M)
     A = [[int(G.has_edge(u, v)) for v in NODES] for u in NODES]
     assert A == [
@@ -37,7 +37,7 @@ def test_adjacency_matrix(M):
 
 
 def test_base_network_is_admitted(M):
-    """ФВ-5, ФВ-6: ring v1-v2-v4-v3 under STP, root v1, (v3, v4) blocked, change admitted."""
+    """Ring v1-v2-v4-v3 under STP, root v1, (v3, v4) blocked, change admitted."""
     report = preflight(M)
     assert report.valid
     assert mu(vlan_graph(M, 10)) == 1
@@ -48,7 +48,7 @@ def test_base_network_is_admitted(M):
 
 
 def test_stp_off_on_v3_blocks_by_c2(M):
-    """ФВ-5, ФВ-6: v3 in V_10^cyc with sigma_10(v3) = 0 violates (4.14), blocked by C2 (scenario 2)."""
+    """v3 in V_10^cyc with sigma_10(v3) = 0 violates (4.14), blocked by C2 (scenario 2)."""
     report = check(M, "stp_off_v3")
     assert not report.valid
     assert report.failed() == {"C2"}
@@ -57,7 +57,7 @@ def test_stp_off_on_v3_blocks_by_c2(M):
 
 
 def test_disabling_v4_v5_blocks_by_c1(M):
-    """ФВ-5, ФВ-6: with c = v1, r'_15 = 0 and V'_iso = {v5}, blocked by C1 (scenario 1)."""
+    """With c = v1, r'_15 = 0 and V'_iso = {v5}, blocked by C1 (scenario 1)."""
     report = check(M, "disable_v4_v5")
     assert report.failed() == {"C1"}
     assert report.violations[0].nodes == ("v5",)
@@ -65,7 +65,7 @@ def test_disabling_v4_v5_blocks_by_c1(M):
 
 
 def test_disabling_v1_v3_admitted_with_bridge_warning(M):
-    """ФВ-5, ФВ-6: the graph becomes a tree; three new bridges are reported as warnings."""
+    """The graph becomes a tree; three new bridges are reported as warnings."""
     report = check(M, "disable_v1_v3")
     assert report.valid
     assert set(report.bridges) == {
@@ -80,7 +80,7 @@ def test_disabling_v1_v3_admitted_with_bridge_warning(M):
 
 
 def test_equal_priorities_warn_about_root(M):
-    """ФВ-5: equal priorities elect v1 instead of the designated v2, a warning only (scenario 3)."""
+    """Equal priorities elect v1 instead of the designated v2, a warning only (scenario 3)."""
     report = check(M, "root_by_tie")
     assert report.valid
     assert [w.kind for w in report.warnings] == ["stp_root"]
@@ -88,14 +88,14 @@ def test_equal_priorities_warn_about_root(M):
 
 
 def test_mutual_static_routes_block_by_c3(M):
-    """ФВ-5, ФВ-6: mutual static routes of two nodes are blocked by C3 (scenario 4)."""
+    """Mutual static routes of two nodes are blocked by C3 (scenario 4)."""
     report = check(M, "mutual_routes")
     assert report.failed() == {"C3"}
     assert report.violations[0].prefix == "10.0.70.0/24"
 
 
 def test_duplicate_address_blocks_by_c4(M):
-    """ФВ-5, ФВ-6: an address duplicated on another device is blocked by C4 (scenario 5)."""
+    """An address duplicated on another device is blocked by C4 (scenario 5)."""
     report = check(M, "duplicate_address")
     assert report.failed() == {"C4"}
     assert "10.0.10.1 is assigned to v1:Vlan10, v2:Vlan10" in report.violations[0].message
