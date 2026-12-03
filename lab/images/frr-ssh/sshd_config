@@ -1,0 +1,10 @@
+Port 22
+PermitRootLogin no
+AllowUsers netops
+PubkeyAuthentication yes
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+UsePAM no
+X11Forwarding no
+AllowTcpForwarding no
+Subsystem sftp internal-sftp
