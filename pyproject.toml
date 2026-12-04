@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
-agnoknot = "agnoknot.cli:app"
+agnoknot = "agnoknot.cli.__main__:app"
 
 [project.optional-dependencies]
 dev = [

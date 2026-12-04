@@ -1,26 +1,71 @@
-"""Command line interface; every command works offline on files."""
+"""Command line interface.
+
+validate, verify, render and diff work offline on files. The other commands log in to Vault with
+the AppRole of the caller, take the role from the token policy and refuse an operation the role
+does not allow; every such command leaves a record in the operation journal.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Annotated, Optional
 
+import hvac
 import typer
 
+from agnoknot.cli import journal as oplog
+from agnoknot.cli.roles import allowed
 from agnoknot.drift import compare
 from agnoknot.model import ModelError, load_model, parse_model, read_yaml, read_yaml_at
 from agnoknot.render import RenderError, render_device
+from agnoknot.secrets import VaultUnavailable, login, revoke, role_of
 from agnoknot.verify import DeltaError, diff, load_delta, preflight
 
+# Exit codes shared by the commands; drift has its own range 10-13.
+OK, REJECTED, USAGE, VAULT, DENIED = 0, 1, 2, 3, 4
+PARTIAL, STOPPED, INTERVENTION = 5, 6, 7
+BROKEN = 1  # journal verify: the chain is broken
+
+VAULT_CLIENT = hvac.Client  # replaced by a fake Vault in the tests
+
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="Configuration management of a heterogeneous network.")
+journal_app = typer.Typer(no_args_is_help=True, help="Operation journal.")
+app.add_typer(journal_app, name="journal")
 
 ModelPath = Annotated[Path, typer.Option("--model", "-m", help="Model file or directory.")]
 Devices = Annotated[Optional[list[str]], typer.Option("--device", "-d", help="Only these devices.")]
+VaultAddr = Annotated[str, typer.Option("--vault", envvar="VAULT_ADDR", help="Vault address.")]
+AppRoleDir = Annotated[Path, typer.Option(
+    "--approle", envvar="AGNOKNOT_APPROLE", help="Directory with role_id and secret_id of the caller.")]
+JournalPath = Annotated[Path, typer.Option("--journal", envvar="AGNOKNOT_JOURNAL", help="Operation journal.")]
+
+DEFAULT_VAULT = "http://10.255.0.5:8200"
+DEFAULT_APPROLE = Path("/run/approle/engineer")
+DEFAULT_JOURNAL = Path("lab/logs/journal.jsonl")
 
 
-def fail(message: str) -> typer.Exit:
+def fail(message: str, code: int = 1) -> typer.Exit:
     typer.echo(message, err=True)
-    return typer.Exit(1)
+    return typer.Exit(code)
+
+
+def authorize(operation: str, vault: str, approle: Path, journal: Path):
+    """Log in to Vault and check the role; on failure record the event and exit with 3 or 4.
+
+    Returns the Vault client (its token is revoked by the caller) and the role.
+    """
+    try:
+        client = login(vault, approle, VAULT_CLIENT)
+        role = role_of(client)
+    except VaultUnavailable as exc:
+        oplog.append(journal, {"operation": operation, "role": None, "result": "vault_unavailable",
+                               "details": str(exc)})
+        raise fail(f"Vault is unavailable or denies access, nothing was done: {exc}", VAULT)
+    if not allowed(role, operation):
+        revoke(client)
+        oplog.append(journal, {"operation": operation, "role": role, "result": "denied"})
+        raise fail(f"The role {role} may not run {operation}", DENIED)
+    return client, role
 
 
 def load(path: Path):
@@ -135,3 +180,49 @@ def diff_command(
         differs = differs or not result.in_sync
     if differs:
         raise typer.Exit(1)
+
+
+def _read_journal(path: Path) -> list[dict]:
+    try:
+        return oplog.read(path)
+    except oplog.JournalError as exc:
+        raise fail(f"Journal {path}: {exc}", USAGE)
+
+
+@journal_app.command("show")
+def journal_show(
+    last: Annotated[int, typer.Option(help="Only the last N records; 0 shows all.")] = 0,
+    vault: VaultAddr = DEFAULT_VAULT,
+    approle: AppRoleDir = DEFAULT_APPROLE,
+    journal: JournalPath = DEFAULT_JOURNAL,
+):
+    """Show the operation journal, one line per record."""
+    client, _ = authorize("journal", vault, approle, journal)
+    revoke(client)
+    records = _read_journal(journal)
+    for r in records[-last:] if last else records:
+        devices = ",".join(r.get("devices") or []) or "-"
+        typer.echo(f"{r.get('time')} {r.get('operation')} role={r.get('role') or '-'} "
+                   f"result={r.get('result')} commit={(r.get('commit') or '-')[:12]} devices={devices}")
+
+
+@journal_app.command("verify")
+def journal_verify(
+    vault: VaultAddr = DEFAULT_VAULT,
+    approle: AppRoleDir = DEFAULT_APPROLE,
+    journal: JournalPath = DEFAULT_JOURNAL,
+):
+    """Check the hash chain of the journal: exit 0 if intact, 1 if a record was changed, removed or moved."""
+    client, role = authorize("journal", vault, approle, journal)
+    revoke(client)
+    records = _read_journal(journal)
+    broken = oplog.verify(records)
+    oplog.append(journal, {"operation": "journal verify", "role": role, "result": "broken" if broken else "intact",
+                           "details": f"record {broken[0]}: {broken[1]}" if broken else f"{len(records)} records"})
+    if broken:
+        raise fail(f"Journal is broken at record {broken[0]} of {len(records)}: {broken[1]}", BROKEN)
+    typer.echo(f"Journal is intact: {len(records)} records")
+
+
+if __name__ == "__main__":
+    app()

@@ -9,7 +9,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from agnoknot.cli import app
+from agnoknot.cli.__main__ import app
 
 ROOT = Path(__file__).parent.parent
 DATA = Path(__file__).parent / "data"
