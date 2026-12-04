@@ -225,12 +225,14 @@ def test_provision_uses_the_initial_account_only_without_netops(monkeypatch, key
 
 
 class FakeVault:
-    """Answers the three Vault endpoints used by vault_init.py."""
+    """Fake: the Vault HTTP endpoints used by vault_init.py, with mounts, policies and AppRole roles."""
 
     def __init__(self, initialized: bool):
         self.initialized, self.sealed, self.calls = initialized, True, []
+        self.mounts, self.auth, self.policies, self.roles = {}, {}, {}, {}
+        self.secret_ids: set[str] = set()
 
-    def __call__(self, url, method="GET", body=None):
+    def __call__(self, url, method="GET", body=None, token=None):
         endpoint = url.rsplit("/v1/", 1)[1]
         self.calls.append(endpoint)
         if endpoint == "sys/init":
@@ -239,7 +241,30 @@ class FakeVault:
         if endpoint == "sys/unseal":
             self.sealed = body["key"] != "k-b64"
             return 200, {"sealed": self.sealed}
-        return 200, {"initialized": self.initialized, "sealed": self.sealed}
+        if endpoint in ("sys/seal-status", "sys/health"):
+            return 200, {"initialized": self.initialized, "sealed": self.sealed}
+        if token != "t-placeholder":
+            return 403, {"errors": ["permission denied"]}
+        kind, _, name = endpoint.partition("/")
+        if endpoint in ("sys/mounts", "sys/auth"):
+            return 200, {"data": self.mounts if endpoint == "sys/mounts" else self.auth}
+        if endpoint.startswith("sys/mounts/"):
+            self.mounts[endpoint.removeprefix("sys/mounts/") + "/"] = body
+        elif endpoint.startswith("sys/auth/"):
+            self.auth[endpoint.removeprefix("sys/auth/") + "/"] = body
+        elif endpoint.startswith("sys/policies/acl/"):
+            self.policies[endpoint.rsplit("/", 1)[1]] = body["policy"]
+        elif endpoint.endswith("/role-id"):
+            return 200, {"data": {"role_id": "rid-" + endpoint.split("/")[3]}}
+        elif endpoint.endswith("/secret-id/lookup"):
+            return (200, {"data": {}}) if body["secret_id"] in self.secret_ids else (204, {})
+        elif endpoint.endswith("/secret-id"):
+            sid = f"sid-{len(self.secret_ids)}"
+            self.secret_ids.add(sid)
+            return 200, {"data": {"secret_id": sid}}
+        elif endpoint.startswith("auth/approle/role/"):
+            self.roles[endpoint.rsplit("/", 1)[1]] = body
+        return 204, {}
 
 
 def test_vault_is_initialized_once_and_unsealed(tmp_path, monkeypatch):
@@ -258,11 +283,51 @@ def test_vault_is_initialized_once_and_unsealed(tmp_path, monkeypatch):
 def test_vault_rerun_uses_saved_keys(tmp_path, monkeypatch):
     """An initialized Vault is not initialized again; the saved key unseals it."""
     vault_init = lab_script("vault_init")
-    (tmp_path / "vault-init.json").write_text(json.dumps({"keys_base64": ["k-b64"], "root_token": "t"}))
+    (tmp_path / "vault-init.json").write_text(json.dumps({"keys_base64": ["k-b64"], "root_token": "t-placeholder"}))
     fake = FakeVault(initialized=True)
     monkeypatch.setattr(vault_init, "call", fake)
     assert vault_init.main("http://vault", str(tmp_path)) == 0
     assert "sys/init" not in fake.calls and not fake.sealed
+
+
+def test_vault_access_is_set_up_with_approle(tmp_path, monkeypatch):
+    """kv v2, AppRole, the policy files and one role per actor; IDs saved with mode 600, tokens live 15 min."""
+    vault_init = lab_script("vault_init")
+    fake = FakeVault(initialized=False)
+    monkeypatch.setattr(vault_init, "call", fake)
+    assert vault_init.main("http://vault", str(tmp_path)) == 0
+    assert fake.mounts["secret/"] == {"type": "kv", "options": {"version": "2"}}
+    assert fake.auth["approle/"] == {"type": "approle"}
+    assert set(fake.policies) == {"agnoknot-engineer", "agnoknot-scheduler", "agnoknot-auditor"}
+    assert set(fake.roles) == {"engineer", "scheduler", "auditor"}
+    for role, body in fake.roles.items():
+        assert body["token_policies"] == [f"agnoknot-{role}"]
+        assert body["token_ttl"] == body["token_max_ttl"] == "15m"
+        folder = tmp_path / "approle" / role
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+        for name in ("role_id", "secret_id"):
+            assert stat.S_IMODE((folder / name).stat().st_mode) == 0o600
+    assert (tmp_path / "approle" / "auditor" / "role_id").read_text() == "rid-auditor"
+
+
+def test_vault_setup_keeps_a_valid_secret_id(tmp_path, monkeypatch):
+    """A second run reuses a valid secret_id and replaces one that Vault no longer knows."""
+    vault_init = lab_script("vault_init")
+    fake = FakeVault(initialized=False)
+    monkeypatch.setattr(vault_init, "call", fake)
+    vault_init.main("http://vault", str(tmp_path))
+    engineer, auditor = (tmp_path / "approle" / r / "secret_id" for r in ("engineer", "auditor"))
+    kept = engineer.read_text()
+    auditor.write_text("unknown")
+    assert vault_init.main("http://vault", str(tmp_path)) == 0
+    assert engineer.read_text() == kept and auditor.read_text() not in ("unknown", kept)
+
+
+def test_vault_setup_reports_refused_calls(tmp_path, monkeypatch):
+    vault_init = lab_script("vault_init")
+    (tmp_path / "vault-init.json").write_text(json.dumps({"keys_base64": ["k-b64"], "root_token": "other"}))
+    monkeypatch.setattr(vault_init, "call", FakeVault(initialized=True))
+    assert vault_init.main("http://vault", str(tmp_path)) == 1
 
 
 def test_vault_without_saved_keys_is_an_error(tmp_path, monkeypatch):

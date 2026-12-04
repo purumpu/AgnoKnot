@@ -62,10 +62,13 @@ lab-unisolate:
 	nft delete table inet agnoknot_lab || true
 
 # The Vault container runs as uid VAULT_UID and must own its storage directory.
+# approle/ exists before deploy, because the system container mounts it; vault_init fills it.
 vault-data:
-	mkdir -p $(LAB_SECRETS)/vault-data
+	mkdir -p $(LAB_SECRETS)/vault-data $(LAB_SECRETS)/approle
 	chown -R $(VAULT_UID):$$(id -g $(LAB_OWNER)) $(LAB_SECRETS)/vault-data
 	chmod 770 $(LAB_SECRETS)/vault-data
+	chown $(LAB_OWNER): $(LAB_SECRETS)/approle
+	chmod 700 $(LAB_SECRETS)/approle
 
 lab-up: secrets-present vault-data lab-isolate
 	@mkdir -p $(LOGS)

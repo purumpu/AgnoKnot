@@ -81,9 +81,13 @@ topology:
       mgmt-ipv4: 10.255.0.10
       env:
         VAULT_ADDR: http://10.255.0.5:8200
+      # AppRole IDs of every role (read only), the repository with its Git history, the logs.
       binds:
         - ../inventory:/work/inventory:ro
         - scripts:/opt/lab:ro
+        - ${LAB_SECRETS}/approle:/run/approle:ro
+        - ..:/work/repo:ro
+        - logs:/work/logs
 
   # IOL: ethN is Ethernet{N/4}/{N%4}; CHR: ethN is ether{N+1}; FRR: names are the same.
   links:
