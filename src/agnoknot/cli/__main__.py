@@ -8,6 +8,7 @@ does not allow; every such command leaves a record in the operation journal.
 from __future__ import annotations
 
 import json as _json
+import time
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -15,10 +16,12 @@ import typer
 
 from agnoknot.cli import journal as oplog
 from agnoknot.cli.roles import allowed
-from agnoknot.deploy import collect
+from agnoknot.deploy import collect, revert, waves
+from agnoknot.deploy.device import Plan
 from agnoknot.drift import compare
 from agnoknot.drift import report as drift_report
-from agnoknot.model import ModelError, head_commit, load_model, parse_model, read_yaml, read_yaml_at
+from agnoknot.model import (ModelError, head_commit, load_model, parse_model, read_yaml, read_yaml_at,
+                            uncommitted)
 from agnoknot.render import RenderError, render_device
 from agnoknot.secrets import VaultUnavailable, login, read_credentials, revoke, role_of
 from agnoknot.verify import DeltaError, diff, load_delta, preflight
@@ -238,6 +241,118 @@ def drift_command(
                            "commit": rep.commit, "devices": names, "delta": round(rep.delta, 4)})
     typer.echo(_json.dumps(rep.to_dict(), ensure_ascii=False, indent=2) if json else rep.to_text())
     raise typer.Exit(rep.exit_code)
+
+
+def _preflight(model: Path, base: str | None):
+    """Pre-flight check of the change since the last full deployment, or of the whole model without one."""
+    try:
+        if base is None:
+            return preflight(load_model(model))
+        old, new = read_yaml_at(model, base), read_yaml(model)
+        return preflight(parse_model(old, check_addresses=False), diff(old, new))
+    except (ModelError, OSError) as exc:
+        raise fail(f"Model is invalid:\n{exc}", USAGE)
+
+
+@app.command("deploy")
+def deploy_command(
+    model: ModelPath = Path("inventory"),
+    device: Devices = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Only show the commands; change nothing.")] = False,
+    wave_size: Annotated[int, typer.Option(min=1, help="Devices per wave.")] = 3,
+    threshold: Annotated[float, typer.Option(
+        min=0.0, max=1.0, help="Highest share of failed devices with changes a wave may have.")] = 0.34,
+    inject_fault: Annotated[Optional[list[str]], typer.Option(
+        help="Fail the post-check of this device on purpose.")] = None,
+    confirm_timeout: Annotated[int, typer.Option(
+        min=60, help="Seconds until a device rolls back by itself without confirmation.")] = 300,
+    vault: VaultAddr = DEFAULT_VAULT,
+    approle: AppRoleDir = DEFAULT_APPROLE,
+    journal: JournalPath = DEFAULT_JOURNAL,
+):
+    """Deploy the model in waves under revert timers; --dry-run shows the commands of each device.
+
+    Exit code: 0 deployed, 1 the change is rejected by the pre-flight check, 5 partially deployed,
+    6 stopped by the threshold, 7 a device needs intervention.
+    """
+    operation = "dry-run" if dry_run else "deploy"
+    started = time.monotonic()
+    client, role = authorize(operation, vault, approle, journal)
+    try:
+        m = load(model, USAGE)
+        names = selected(m, device, USAGE)
+        selected(m, inject_fault, USAGE)
+        commit = head_commit(model)
+        if not dry_run and (commit is None or uncommitted(model)):
+            raise fail("Commit the model first: the journal records the commit that is deployed", USAGE)
+        try:
+            records = oplog.read(journal)
+        except oplog.JournalError:
+            records = []
+        base = oplog.last_deployed_commit(records)
+        report = _preflight(model, base)
+        if not report.valid:
+            oplog.append(journal, {"operation": operation, "role": role, "result": "rejected", "commit": commit,
+                                   "base": base, "devices": names})
+            typer.echo(report.to_text())
+            raise typer.Exit(REJECTED)
+        creds = credentials(client, operation, role, journal)
+    finally:
+        revoke(client)
+    t0 = round(time.monotonic() - started, 3)
+    try:
+        result = waves.deploy(m, names, creds, wave_size, threshold, confirm_timeout, set(inject_fault or ()),
+                              dry_run)
+    except ValueError as exc:
+        raise fail(str(exc), USAGE)
+    result.durations["t0"] = t0
+    for i, wave in enumerate(result.waves, 1):
+        typer.echo(f"Wave {i}: {', '.join(wave)}")
+        for name in wave:
+            run = result.devices[name]
+            typer.echo(f"  {name}: {run.status}" + (f" ({'; '.join(run.errors)})" if run.errors else ""))
+            if dry_run and run.plan:
+                typer.echo("\n".join(f"    {c}" for c in run.plan.shown()))
+            for warning in run.plan.warnings if run.plan else []:
+                typer.echo(f"    warning: {warning}")
+    typer.echo(f"Result: {result.status}")
+    oplog.append(journal, {"operation": operation, "role": role, "result": result.status, "commit": commit,
+                           "base": base, "devices": names, "waves": result.waves, "durations": result.durations,
+                           "outcome": {n: r.summary() for n, r in result.devices.items()}})
+    raise typer.Exit({waves.INTERVENTION: INTERVENTION, waves.STOPPED: STOPPED,
+                      waves.PARTIAL: PARTIAL}.get(result.status, OK))
+
+
+@app.command("rollback")
+def rollback_command(
+    device: Annotated[str, typer.Option("--device", "-d", help="Device that needs intervention.")],
+    model: ModelPath = Path("inventory"),
+    vault: VaultAddr = DEFAULT_VAULT,
+    approle: AppRoleDir = DEFAULT_APPROLE,
+    journal: JournalPath = DEFAULT_JOURNAL,
+):
+    """Roll one device back by hand from the copy kept on it: IOS revert now, RouterOS inverse script,
+    FRR the saved configuration. Exit code 7 if that fails."""
+    client, role = authorize("rollback", vault, approle, journal)
+    try:
+        m = load(model, USAGE)
+        selected(m, [device], USAGE)
+        creds = credentials(client, "rollback", role, journal)
+    finally:
+        revoke(client)
+    dev = m.devices[device]
+    try:
+        with collect.connect(dev, creds) as conn:
+            errors = revert.revert_now(conn, Plan(device, dev.platform))
+    except Exception as exc:  # report and record any failure to reach or change the device
+        errors = [f"{type(exc).__name__}: {creds.redact(str(exc))}"]
+    oplog.append(journal, {"operation": "rollback", "role": role,
+                           "result": waves.INTERVENTION if errors else waves.ROLLED_BACK,
+                           "devices": [device], "details": errors})
+    for e in errors:
+        typer.echo(f"{device}: {e}", err=True)
+    typer.echo(f"{device}: {'still needs intervention' if errors else 'rolled back'}")
+    raise typer.Exit(INTERVENTION if errors else OK)
 
 
 def _read_report(reports: Path, report_id: str):

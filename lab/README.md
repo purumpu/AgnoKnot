@@ -77,6 +77,20 @@ sudo make lab-unisolate   # прибрати таблицю nftables
 sudo make lab-show ARGS="--device core1 --command 'show file systems'"   # -> lab/logs/show-*.log
 ```
 
+Сама система (`agnoknot` в образі; після змін коду — `sudo make lab-build`) читає модель
+з репозиторію, змонтованого в контейнер лише для читання, щоб знати її коміт; журнал операцій —
+`lab/logs/journal.jsonl`, звіти аудиту — `lab/logs/reports/`, вивід кожного запуску — `lab/logs/<ціль>-*.log`.
+Код виходу `agnoknot` зберігається.
+
+```sh
+sudo make lab-deploy ARGS="--dry-run"                          # команди, без змін
+sudo make lab-deploy ARGS="--wave-size 3 --threshold 0.34"     # розгортання хвилями
+sudo make lab-rollback ARGS="--device br1"                     # службовий відкат
+sudo make lab-drift ROLE=scheduler                             # аудит дрейфу
+sudo make lab-report ROLE=auditor ARGS="list"                  # збережені звіти
+sudo make lab-journal ROLE=auditor ARGS="verify"               # цілісність журналу
+```
+
 ## Після перезавантаження хоста
 
 Стенд не працює: таблиця nftables не відновлюється, а вузли мають `restart-policy: "no"` і самі

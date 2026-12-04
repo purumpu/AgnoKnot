@@ -68,6 +68,17 @@ def head_commit(path: str | Path) -> str | None:
         return None
 
 
+def uncommitted(path: str | Path) -> bool:
+    """The model files at `path` differ from the last commit, or are not in Git at all."""
+    path = Path(path).resolve()
+    workdir = path if path.is_dir() else path.parent
+    try:
+        # The repository may be mounted read only: no index refresh.
+        return bool(_git(workdir, "--no-optional-locks", "status", "--porcelain", "--", str(path)).strip())
+    except (ModelError, OSError):
+        return True
+
+
 def _git(cwd: Path, *args: str) -> str:
     result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
     if result.returncode != 0:

@@ -43,7 +43,8 @@ define provision
 endef
 
 .PHONY: lab-secrets lab-build lab-isolate lab-unisolate lab-up lab-provision lab-down lab-check \
-	lab-collect lab-show lab-scale-up lab-scale-down secrets-present vault-data
+	lab-collect lab-show lab-deploy lab-rollback lab-drift lab-report lab-journal lab-scale-up lab-scale-down \
+	secrets-present vault-data
 
 lab-secrets:
 	lab/scripts/secrets.sh $(LAB_SECRETS)
@@ -121,6 +122,33 @@ lab-show:
 	@mkdir -p $(LOGS); log=$(LOGS)/show-$(STAMP).log; \
 	docker exec $(APPROLE) clab-agnoknot-agnoknot python /opt/lab/collect.py /work/inventory $(ARGS) \
 		2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
+
+# The system itself, as ROLE: the model is read from the mounted repository so that its commit is
+# known; the journal and the drift reports go to lab/logs. Exit codes of agnoknot are kept.
+# sudo make lab-deploy ARGS="--dry-run"; sudo make lab-drift; sudo make lab-journal ROLE=auditor ARGS=verify
+AGNOKNOT = docker exec $(APPROLE) -e AGNOKNOT_JOURNAL=/work/logs/journal.jsonl \
+	-e AGNOKNOT_REPORTS=/work/logs/reports -w /work/repo clab-agnoknot-agnoknot agnoknot
+
+define agnoknot
+	@mkdir -p $(LOGS); log=$(LOGS)/$(1)-$(STAMP).log; \
+	$(AGNOKNOT) $(2) > $$log 2>&1 || status=$$?; cat $$log; \
+	chown -R $(LAB_OWNER): $$log $(LOGS)/journal.jsonl $(LOGS)/reports 2>/dev/null; exit $${status:-0}
+endef
+
+lab-deploy:
+	$(call agnoknot,deploy,deploy -m inventory $(ARGS))
+
+lab-rollback:
+	$(call agnoknot,rollback,rollback -m inventory $(ARGS))
+
+lab-drift:
+	$(call agnoknot,drift,drift -m inventory $(ARGS))
+
+lab-report:
+	$(call agnoknot,report,report $(ARGS))
+
+lab-journal:
+	$(call agnoknot,journal,journal $(ARGS))
 
 lab-scale-up: secrets-present lab-isolate
 	@if [ -z "$(FORCE)" ] && [ -n "$$(docker ps -q --filter label=containerlab=agnoknot)" ]; then \
