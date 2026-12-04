@@ -114,6 +114,29 @@ def test_rejected_change_fails_the_device(fake):
     assert result.devices["core1"].errors == ["% Invalid input detected at '^' marker."]
 
 
+def test_post_check_is_repeated_before_the_device_fails(fake, monkeypatch):
+    net = fake(changed={"core1", "core2"})
+    answers = {"core1": [["interface Ethernet0/1 is not up"], []], "core2": [["route x is not installed"]] * 4}
+    monkeypatch.setattr(device, "postcheck", lambda model, dev, outputs: answers[dev.name].pop(0))
+    pauses = []
+    monkeypatch.setattr(waves, "pause", pauses.append)
+    result = waves.deploy(MODEL, ["core1", "core2"], CREDS, threshold=1.0)
+    assert result.devices["core1"].status == waves.CONFIRMED
+    assert result.devices["core2"].status == waves.ROLLED_BACK
+    assert result.devices["core2"].errors == ["route x is not installed"] and len(pauses) == 1 + 3
+
+
+def test_failed_archive_or_backup_stops_the_device_before_any_change(fake, monkeypatch):
+    net = fake(changed={"core1", "dist1"})
+    net.texts["core1"] = net.texts["core1"].replace("archive\n path unix:agnoknot\n maximum 5\n", "")
+    monkeypatch.setattr(revert, "prepare", lambda conn, p: ["% Invalid input"] if p.prepare else [])
+    monkeypatch.setattr(revert, "protect", lambda conn, p, s: ["failure: not enough space"])
+    result = waves.deploy(MODEL, ["core1", "dist1"], CREDS, threshold=1.0)
+    assert result.devices["core1"].status == waves.FAILED and result.status == waves.PARTIAL
+    assert result.devices["dist1"].status == waves.ROLLED_BACK and net.texts["dist1"] == drifted("dist1")
+    assert not any(c.startswith("/system note") for c in net.sent["dist1"])
+
+
 def test_device_unreachable_before_the_change(fake):
     net = fake(changed={"core1"})
     net.fail["core2"] = {1}

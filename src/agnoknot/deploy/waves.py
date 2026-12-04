@@ -24,10 +24,12 @@ DEPLOYED, PARTIAL, STOPPED, INTERVENTION = "deployed", "partially_deployed", "st
 PLANNED = "planned"
 # States of a device.
 UNCHANGED, CONFIRMED, ROLLED_BACK, NEEDS_INTERVENTION = "unchanged", "confirmed", "rolled_back", "needs_intervention"
-UNREACHABLE, NOT_STARTED, PLANNED_CHANGE = "unreachable", "not_started", "planned"
+UNREACHABLE, NOT_STARTED, PLANNED_CHANGE, FAILED = "unreachable", "not_started", "planned", "failed"
+POSTCHECK_TRIES, POSTCHECK_DELAY = 4, 5
 
 clock = time.monotonic
-sleep = time.sleep
+sleep = time.sleep  # waiting for revert timers
+pause = time.sleep  # between post-check attempts
 
 
 def split(model: Model, names: list[str], size: int) -> list[list[str]]:
@@ -99,7 +101,7 @@ def deploy(model: Model, names: list[str], creds: Credentials, size: int = 3, th
         result.status = INTERVENTION
     elif stopped:
         result.status = STOPPED
-    elif states & {ROLLED_BACK, UNREACHABLE}:
+    elif states & {ROLLED_BACK, UNREACHABLE, FAILED}:
         result.status = PARTIAL
     return result
 
@@ -117,15 +119,27 @@ def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_r
                 run.status = PLANNED_CHANGE if dry_run and not run.plan.empty else UNCHANGED
                 return
             run.errors += revert.prepare(conn, run.plan)
+            if run.errors:
+                run.status = FAILED
+                return
             run.deadline = clock() + revert.timer_seconds(dev.platform, timeout)
             run.errors += revert.protect(conn, run.plan, timeout)
-            run.errors += revert.apply(conn, run.plan, timeout)
+            if not run.errors:  # never change a device without its timer
+                run.errors += revert.apply(conn, run.plan, timeout)
 
     def check(name):
+        """Post-check over a new session; links and routes need a moment, so it is repeated a few times."""
         run, dev = by_name[name], model.devices[name]
-        with collect.connect(dev, creds) as conn:
-            outputs = [conn.send_command(c, read_timeout=collect.READ_TIMEOUT) for c in device.postcheck_commands(dev)]
-        run.errors += device.postcheck(model, dev, outputs)
+        for attempt in range(POSTCHECK_TRIES):
+            if attempt:
+                pause(POSTCHECK_DELAY)
+            with collect.connect(dev, creds) as conn:
+                outputs = [conn.send_command(c, read_timeout=collect.READ_TIMEOUT)
+                           for c in device.postcheck_commands(dev)]
+            problems = device.postcheck(model, dev, outputs)
+            if not problems:
+                break
+        run.errors += problems
         if name in inject:
             run.errors.append("injected fault")
 
