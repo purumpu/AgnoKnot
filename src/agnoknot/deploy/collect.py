@@ -30,9 +30,13 @@ class Fetched:
 
 
 def connect(dev: Device, creds: Credentials, connect_handler=ConnectHandler):
-    """SSH session as the automation account with the key held in memory; no session log."""
+    """SSH session as the automation account with the key held in memory; no session log.
+
+    use_keys stays off: in Netmiko it means looking for key files, while pkey is the key itself;
+    neither key files nor an SSH agent are consulted.
+    """
     return connect_handler(device_type=dev.management.netmiko, host=str(dev.management.ipv4.ip),
-                           username=creds.username, use_keys=True, pkey=creds.pkey(), allow_agent=False,
+                           username=creds.username, use_keys=False, pkey=creds.pkey(), allow_agent=False,
                            session_log=None, fast_cli=False)
 
 

@@ -49,8 +49,22 @@ def test_running_configuration_of_each_platform(model, creds):
         ("srv1", True, "output of vtysh -c 'show running-config'"),
     ]
     for params in spy.opened:
-        assert params["username"] == "netops" and params["use_keys"] and params["session_log"] is None
+        assert params["username"] == "netops" and params["session_log"] is None
         assert isinstance(params["pkey"], paramiko.PKey) and "key_file" not in params and "password" not in params
+
+
+@pytest.mark.parametrize("device", ["core1", "dist1", "srv1"])
+def test_netmiko_session_uses_the_key_from_memory(model, creds, device):
+    """Real Netmiko, not connected: paramiko gets the key object, no key file, no key search, no agent."""
+    from netmiko import ConnectHandler
+
+    from agnoknot.deploy.collect import connect
+
+    session = connect(model.devices[device], creds, lambda **p: ConnectHandler(**p, auto_connect=False))
+    params = session._connect_params_dict()
+    assert params["pkey"].get_base64() == creds.public_key.split()[1]
+    assert params["key_filename"] is None and params["look_for_keys"] is False and params["allow_agent"] is False
+    assert params["password"] in (None, "") and params["username"] == "netops"
 
 
 def test_one_failed_device_does_not_stop_the_others(model, creds):
