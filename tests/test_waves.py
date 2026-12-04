@@ -106,6 +106,14 @@ def test_threshold_exceeded_rolls_back_the_wave_and_stops(fake):
     assert len(result.durations["waves"]) == 1 and result.durations["rollback"] >= 0
 
 
+def test_rollback_keeps_the_archive_added_before_the_timer(fake):
+    net = fake(changed={"core1"})
+    net.texts["core1"] = net.texts["core1"].replace("archive\n path unix:agnoknot\n maximum 5\n", "")
+    result = waves.deploy(MODEL, ["core1"], CREDS, inject={"core1"})
+    assert result.devices["core1"].status == waves.ROLLED_BACK
+    assert "archive\n path unix:agnoknot\n maximum 5\n" in net.texts["core1"]
+
+
 def test_rejected_change_fails_the_device(fake):
     net = fake(changed={"core1"})
     net.reject.add("core1")

@@ -122,6 +122,8 @@ def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_r
             if run.errors:
                 run.status = FAILED
                 return
+            if run.plan.prepare:  # the archive stays; a rollback returns to the state after it
+                run.before = conn.send_command(collect.RUNNING[dev.platform], read_timeout=collect.READ_TIMEOUT)
             run.deadline = clock() + revert.timer_seconds(dev.platform, timeout)
             run.errors += revert.protect(conn, run.plan, timeout)
             if not run.errors:  # never change a device without its timer

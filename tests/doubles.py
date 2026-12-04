@@ -163,6 +163,8 @@ class FakeNetwork:
                 if "revert timer" in config_mode_command:
                     net._protect(name)
                     return net._change(name)
+                if commands[:1] == ["archive"]:
+                    net.texts[name] += "archive\n " + "\n ".join(commands[1:-1]) + "\n"
                 return ""
 
             def config_mode(self):
