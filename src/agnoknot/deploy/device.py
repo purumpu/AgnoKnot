@@ -23,6 +23,7 @@ class Plan:
     prepare: IOS archive lines, applied before the revert timer that needs them;
     commands: the change itself, applied under the revert timer;
     accounts: removal of accounts outside the model, applied only after the change is confirmed;
+    undo: RouterOS inverse script that brings the running configuration back;
     warnings: differences no command can undo.
     """
 
@@ -31,6 +32,7 @@ class Plan:
     prepare: list[str] = field(default_factory=list)
     commands: list[str] = field(default_factory=list)
     accounts: list[str] = field(default_factory=list)
+    undo: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -65,6 +67,12 @@ def plan(model: Model, name: str, running: str, accounts: list[str], creds: Cred
     p = Plan(name, dev.platform)
     if dev.platform == "routeros":
         _routeros(p, L_plus, L_minus, users)
+        # The inverse script swaps the roles of L+ and L-; accounts are not touched by the change itself.
+        undo = Plan(name, dev.platform)
+        _routeros(undo, [l for l in L_minus if not l.startswith("/user")],
+                  [l for l in L_plus if not l.startswith("/user")], users)
+        p.undo = undo.commands
+        p.warnings += [f"rollback: {w}" for w in undo.warnings]
     else:
         # A section header repeated on the device is in L+ too, but the section must stay.
         L_plus = [l for l in L_plus if l not in intended]
@@ -82,6 +90,15 @@ def _negation(last: str) -> str | None:
         before, after = last.split(MASK, 1)
         return None if after.strip() else "no " + before.strip()
     return "no " + last
+
+
+def _banner(line: str) -> str:
+    """IOS shows the banner delimiter as ^C; typed literally, '^' would become the delimiter."""
+    match = re.fullmatch(r"(banner \S+) \^C(.*)\^C", line, re.S)
+    if not match:
+        return line
+    delimiter = next(c for c in "#%~|@" if c not in match.group(2))
+    return f"{match.group(1)} {delimiter}{match.group(2)}{delimiter}"
 
 
 def _nested(p: Plan, L_plus: list[str], L_minus: list[str], users: set[str], children: set[str]) -> None:
@@ -120,7 +137,7 @@ def _nested(p: Plan, L_plus: list[str], L_minus: list[str], users: set[str], chi
         if line in children:
             groups.setdefault(tuple(path), [])
         else:
-            groups.setdefault(tuple(path[:-1]), []).append(path[-1])
+            groups.setdefault(tuple(path[:-1]), []).append(_banner(path[-1]))
     for parent, ops in groups.items():
         target = p.prepare if p.platform == "ios" and parent[:1] == ("archive",) else p.commands
         target += [*parent, *dict.fromkeys(ops), *["exit"] * len(parent)]

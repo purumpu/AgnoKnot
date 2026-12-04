@@ -1,0 +1,140 @@
+"""Backup, revert timer, confirmation and rollback on the device itself, for each platform.
+
+The timer runs on the device, so a change is rolled back even when the connection is lost:
+IOS — configure terminal revert timer (archive on unix:); RouterOS — /export terse file=agnoknot-pre,
+inverse script agnoknot-undo.rsc and a scheduler; FRR — copy of the configuration and a background
+frr-reload from it.
+"""
+
+from __future__ import annotations
+
+import io
+import math
+import re
+import shlex
+
+import paramiko
+
+from agnoknot.deploy.device import Plan
+from agnoknot.drift import compare
+from agnoknot.model import Device
+
+PRE = "agnoknot-pre"
+UNDO = "agnoknot-undo.rsc"
+TIMER = "agnoknot-revert"
+FRR_PRE = f"/home/netops/{PRE}.conf"
+FRR_PID = "/home/netops/agnoknot-timer.pid"
+FRR_RELOAD = "sudo /usr/lib/frr/frr-reload.py --reload"
+# Seconds to wait after the timer before checking an unreachable device.
+MARGIN = 30
+
+ERRORS = {
+    "ios": re.compile(r"^% ?(Invalid|Incomplete|Ambiguous|Unknown|.*\berror\b)", re.I | re.M),
+    "routeros": re.compile(r"failure:|syntax error|bad command|expected |invalid value|no such item|"
+                           r"input does not match", re.I),
+    "linux": re.compile(r"^% |\[ERR\]|not permitted|No such file", re.M),
+}
+
+
+def timer_seconds(platform: str, seconds: int) -> int:
+    """Time until the device rolls back by itself: IOS counts whole minutes, at least one."""
+    return 60 * max(1, math.ceil(seconds / 60)) if platform == "ios" else seconds
+
+
+def _errors(platform: str, output: str) -> list[str]:
+    return [line.strip() for line in output.splitlines() if ERRORS[platform].search(line)]
+
+
+def _vtysh(commands: list[str]) -> str:
+    return "vtysh " + " ".join(f"-c {shlex.quote(c)}" for c in ["configure terminal", *commands, "end"])
+
+
+def upload(conn, name: str, text: str) -> None:
+    """Write a file to the device over SFTP in the SSH connection of the session."""
+    with paramiko.SFTPClient.from_transport(conn.remote_conn.get_transport()) as sftp:
+        sftp.putfo(io.BytesIO(text.encode()), name)
+
+
+def prepare(conn, p: Plan) -> list[str]:
+    """IOS: configure the archive the revert timer needs; outside the timer, it changes nothing else."""
+    if not p.prepare:
+        return []
+    return _errors("ios", conn.send_config_set(p.prepare))
+
+
+def protect(conn, p: Plan, seconds: int) -> list[str]:
+    """Save the current configuration on the device and start the revert timer (IOS: done by apply)."""
+    if p.platform == "routeros":
+        out = conn.send_command(f"/export terse file={PRE}", cmd_verify=False)
+        upload(conn, UNDO, "\n".join(p.undo) + "\n")
+        event = f"/system scheduler remove [find name={TIMER}]; /import file-name={UNDO}"
+        out += conn.send_command(f'/system scheduler add name={TIMER} interval={seconds}s on-event="{event}"',
+                                 cmd_verify=False)
+        return _errors("routeros", out)
+    if p.platform == "linux":
+        out = conn.send_command(f"vtysh -c 'show running-config' > {FRR_PRE}")
+        timer = f"sleep {seconds}; {FRR_RELOAD} {FRR_PRE}"
+        out += conn.send_command(f"nohup setsid sh -c {shlex.quote(timer)} > /dev/null 2>&1 < /dev/null & "
+                                 f"echo $! > {FRR_PID}")
+        return _errors("linux", out)
+    return []
+
+
+def apply(conn, p: Plan, seconds: int) -> list[str]:
+    """Send the change; error lines of the device are returned, an empty list means it was accepted."""
+    if p.platform == "ios":
+        minutes = timer_seconds("ios", seconds) // 60
+        out = conn.send_config_set(p.commands, config_mode_command=f"configure terminal revert timer {minutes}")
+        return _errors("ios", out)
+    if p.platform == "routeros":
+        return [e for c in p.commands for e in _errors("routeros", conn.send_command(c, cmd_verify=False))]
+    return _errors("linux", conn.send_command(_vtysh(p.commands)))
+
+
+def confirm(conn, p: Plan) -> list[str]:
+    """Keep the change: stop the timer and save the configuration."""
+    if p.platform == "ios":
+        out = conn.send_command_timing("configure confirm")
+        conn.save_config()
+        return _errors("ios", out)
+    if p.platform == "routeros":
+        return _errors("routeros", conn.send_command(f"/system scheduler remove [find name={TIMER}]", cmd_verify=False))
+    out = conn.send_command(f"kill $(cat {FRR_PID})")
+    conn.send_command("vtysh -c 'write memory'")
+    return _errors("linux", out)
+
+
+def revert_now(conn, p: Plan) -> list[str]:
+    """Roll the change back at once instead of waiting for the timer."""
+    if p.platform == "ios":
+        return _errors("ios", conn.send_command_timing("configure revert now"))
+    if p.platform == "routeros":
+        out = conn.send_command(f"/system scheduler remove [find name={TIMER}]", cmd_verify=False)
+        out += conn.send_command(f"/import file-name={UNDO}", cmd_verify=False)
+        return _errors("routeros", out)
+    out = conn.send_command(f"kill $(cat {FRR_PID})")
+    out += conn.send_command(f"{FRR_RELOAD} {FRR_PRE}")
+    return _errors("linux", out)
+
+
+def remove_accounts(conn, p: Plan) -> list[str]:
+    """Remove the accounts outside the model; IOS asks to confirm 'no username'."""
+    if not p.accounts:
+        return []
+    if p.platform == "routeros":
+        return [e for c in p.accounts for e in _errors("routeros", conn.send_command(c, cmd_verify=False))]
+    conn.config_mode()
+    out = ""
+    for command in p.accounts:
+        out += conn.send_command_timing(command)
+        if "[confirm]" in out[-200:]:
+            out += conn.send_command_timing("")
+    conn.exit_config_mode()
+    conn.save_config()
+    return _errors("ios", out)
+
+
+def restored(dev: Device, before: str, now: str) -> bool:
+    """The running configuration equals the copy taken before the change."""
+    mgmt = dev.management.interface if dev.management else None
+    return compare(now, before, dev.platform, dev.name, mgmt, key_hash=False).in_sync

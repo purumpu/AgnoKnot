@@ -57,7 +57,8 @@ def test_ios_negations_of_special_lines():
                                     "banner motd ^Cwelcome^C\nsnmp-server community public RO")
     text = text.replace(" transport input ssh\n", " transport input ssh\n password 7 0822455D0A16\n")
     p = plan_of("core1", text + "no ip source-route\n")
-    assert "ip source-route" in p.commands and "no banner motd" in p.commands and "banner motd ^CAuthorized access only^C" in p.commands
+    assert "ip source-route" in p.commands and "no banner motd" in p.commands
+    assert "banner motd #Authorized access only#" in p.commands
     assert p.commands[-3:] == ["line vty 0 4", "no password", "exit"]
     assert p.warnings == ["cannot undo 'snmp-server community <masked> RO': its secret is unknown"]
 

@@ -59,9 +59,24 @@ class SpyConnections:
             def __exit__(self, *exc):
                 return False
 
-            def send_command(self, command, read_timeout=None):
+            def send_command(self, command, read_timeout=None, cmd_verify=True):
                 spy.sent.append((host, command))
                 return spy.outputs.get((host, command), spy.outputs.get(command, ""))
+
+            send_command_timing = send_command
+
+            def send_config_set(self, commands, config_mode_command="configure terminal"):
+                spy.sent.append((host, config_mode_command))
+                return "\n".join(self.send_command(c) for c in commands)
+
+            def config_mode(self):
+                spy.sent.append((host, "configure terminal"))
+
+            def exit_config_mode(self):
+                spy.sent.append((host, "end"))
+
+            def save_config(self):
+                spy.sent.append((host, "write memory"))
 
         return Session()
 
