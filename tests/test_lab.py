@@ -231,7 +231,7 @@ def test_show_runs_one_command_on_chosen_devices(monkeypatch, lab_vault, capsys)
     assert collect.main(args) == 0
     out = capsys.readouterr().out
     assert calls == [(["core1"], "show file systems", "netops")]
-    assert "# public key of netops: MD5 " in out and "### core1 h: show file systems" in out
+    assert "# public key of netops: rsa 1024, SHA256 " in out and "### core1 h: show file systems" in out
     assert "$9$hash" not in out
 
 

@@ -36,10 +36,14 @@ class Comparison:
 
 
 def compare(current: str, intended: str, platform: str, device: str = "",
-            management_interface: str | None = None) -> Comparison:
+            management_interface: str | None = None, key_hash: bool = True) -> Comparison:
     """Compare normalized configurations; the unified diff turns the current one into the intended one."""
-    actual = normalize(current, platform, management_interface)
-    reference = normalize(intended, platform, management_interface)
+    return compare_lines(normalize(current, platform, management_interface, key_hash),
+                         normalize(intended, platform, management_interface, key_hash), device)
+
+
+def compare_lines(actual: list[str], reference: list[str], device: str = "") -> Comparison:
+    """L+ and L- as differences of the two multisets of normalized lines."""
     plus = Counter(actual) - Counter(reference)
     minus = Counter(reference) - Counter(actual)
     diff = list(difflib.unified_diff(actual, reference, f"{device} current", f"{device} intended", lineterm=""))

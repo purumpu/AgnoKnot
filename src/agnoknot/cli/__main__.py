@@ -7,6 +7,7 @@ does not allow; every such command leaves a record in the operation journal.
 
 from __future__ import annotations
 
+import json as _json
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -14,10 +15,12 @@ import typer
 
 from agnoknot.cli import journal as oplog
 from agnoknot.cli.roles import allowed
+from agnoknot.deploy import collect
 from agnoknot.drift import compare
-from agnoknot.model import ModelError, load_model, parse_model, read_yaml, read_yaml_at
+from agnoknot.drift import report as drift_report
+from agnoknot.model import ModelError, head_commit, load_model, parse_model, read_yaml, read_yaml_at
 from agnoknot.render import RenderError, render_device
-from agnoknot.secrets import VaultUnavailable, login, revoke, role_of
+from agnoknot.secrets import VaultUnavailable, login, read_credentials, revoke, role_of
 from agnoknot.verify import DeltaError, diff, load_delta, preflight
 
 # Exit codes shared by the commands; drift has its own range 10-13.
@@ -28,17 +31,22 @@ BROKEN = 1  # journal verify: the chain is broken
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="Configuration management of a heterogeneous network.")
 journal_app = typer.Typer(no_args_is_help=True, help="Operation journal.")
 app.add_typer(journal_app, name="journal")
+report_app = typer.Typer(no_args_is_help=True, help="Saved drift reports.")
+app.add_typer(report_app, name="report")
 
 ModelPath = Annotated[Path, typer.Option("--model", "-m", help="Model file or directory.")]
-Devices = Annotated[Optional[list[str]], typer.Option("--device", "-d", help="Only these devices.")]
+Devices = Annotated[Optional[list[str]], typer.Option("--device", "--devices", "-d", help="Only these devices.")]
 VaultAddr = Annotated[str, typer.Option("--vault", envvar="VAULT_ADDR", help="Vault address.")]
 AppRoleDir = Annotated[Path, typer.Option(
     "--approle", envvar="AGNOKNOT_APPROLE", help="Directory with role_id and secret_id of the caller.")]
 JournalPath = Annotated[Path, typer.Option("--journal", envvar="AGNOKNOT_JOURNAL", help="Operation journal.")]
+ReportsDir = Annotated[Path, typer.Option("--reports", envvar="AGNOKNOT_REPORTS", help="Directory of drift reports.")]
+Json = Annotated[bool, typer.Option("--json", help="Print JSON.")]
 
 DEFAULT_VAULT = "http://10.255.0.5:8200"
 DEFAULT_APPROLE = Path("/run/approle/engineer")
 DEFAULT_JOURNAL = Path("lab/logs/journal.jsonl")
+DEFAULT_REPORTS = Path("lab/logs/reports")
 
 
 def fail(message: str, code: int = 1) -> typer.Exit:
@@ -65,17 +73,17 @@ def authorize(operation: str, vault: str, approle: Path, journal: Path):
     return client, role
 
 
-def load(path: Path):
+def load(path: Path, code: int = 1):
     try:
         return load_model(path)
     except (ModelError, OSError) as exc:
-        raise fail(f"Model is invalid:\n{exc}")
+        raise fail(f"Model is invalid:\n{exc}", code)
 
 
-def selected(model, devices: list[str] | None) -> list[str]:
+def selected(model, devices: list[str] | None, code: int = 1) -> list[str]:
     unknown = sorted(set(devices or ()) - set(model.devices))
     if unknown:
-        raise fail(f"Unknown devices: {', '.join(unknown)}")
+        raise fail(f"Unknown devices: {', '.join(unknown)}", code)
     return sorted(devices) if devices else sorted(model.devices)
 
 
@@ -179,6 +187,102 @@ def diff_command(
         raise typer.Exit(1)
 
 
+def credentials(client, operation: str, role: str, journal: Path):
+    """Device credentials from Vault; on failure record the event and exit with 3 before any device is contacted."""
+    try:
+        return read_credentials(client)
+    except VaultUnavailable as exc:
+        oplog.append(journal, {"operation": operation, "role": role, "result": "vault_unavailable",
+                               "details": str(exc)})
+        raise fail(f"Vault is unavailable or denies access, no device was contacted: {exc}", VAULT)
+
+
+@app.command("drift")
+def drift_command(
+    model: ModelPath = Path("inventory"),
+    device: Devices = None,
+    json: Json = False,
+    vault: VaultAddr = DEFAULT_VAULT,
+    approle: AppRoleDir = DEFAULT_APPROLE,
+    journal: JournalPath = DEFAULT_JOURNAL,
+    reports: ReportsDir = DEFAULT_REPORTS,
+):
+    """Audit configuration drift of the devices against the model.
+
+    Exit code: 0 no drift, 10 minor, 11 significant, 12 critical, 13 a device was not audited.
+    The report is saved in the reports directory and its id recorded in the journal.
+    """
+    client, role = authorize("drift", vault, approle, journal)
+    try:
+        m = load(model, USAGE)
+        names = selected(m, device, USAGE)
+        creds = credentials(client, "drift", role, journal)
+        try:
+            fetched = collect.fetch(m, names, creds, accounts=True)
+        except ValueError as exc:
+            raise fail(str(exc), USAGE)
+    finally:
+        revoke(client)
+
+    devices = []
+    for f in fetched:
+        if not f.ok:
+            devices.append(drift_report.DeviceDrift(f.device, m.devices[f.device].platform, error=f.error))
+            continue
+        running = creds.redact(f.text)
+        accounts = [creds.redact(a) for a in f.accounts]
+        devices.append(drift_report.audit(m, f.device, running, accounts, creds.public_key))
+    rep = drift_report.new_report(devices, role, head_commit(model))
+    drift_report.save(rep, reports)
+    oplog.append(journal, {"operation": "drift", "role": role, "result": rep.result, "report": rep.id,
+                           "commit": rep.commit, "devices": names, "delta": round(rep.delta, 4)})
+    typer.echo(_json.dumps(rep.to_dict(), ensure_ascii=False, indent=2) if json else rep.to_text())
+    raise typer.Exit(rep.exit_code)
+
+
+def _read_report(reports: Path, report_id: str):
+    try:
+        return drift_report.load(reports, report_id)
+    except drift_report.ReportError as exc:
+        raise fail(str(exc), USAGE)
+
+
+@report_app.command("list")
+def report_list(
+    vault: VaultAddr = DEFAULT_VAULT,
+    approle: AppRoleDir = DEFAULT_APPROLE,
+    journal: JournalPath = DEFAULT_JOURNAL,
+    reports: ReportsDir = DEFAULT_REPORTS,
+):
+    """List saved drift reports, oldest first; no device is contacted."""
+    client, _ = authorize("report", vault, approle, journal)
+    revoke(client)
+    try:
+        found = drift_report.saved(reports)
+    except drift_report.ReportError as exc:
+        raise fail(str(exc), USAGE)
+    for r in found:
+        audited = sum(not d.error for d in r.devices)
+        typer.echo(f"{r.id} {r.time} role={r.role or '-'} result={r.result} delta={r.delta:.3f} "
+                   f"devices={audited}/{len(r.devices)}")
+
+
+@report_app.command("show")
+def report_show(
+    report_id: Annotated[str, typer.Argument(metavar="ID", help="Report id, as report list prints it.")],
+    json: Json = False,
+    vault: VaultAddr = DEFAULT_VAULT,
+    approle: AppRoleDir = DEFAULT_APPROLE,
+    journal: JournalPath = DEFAULT_JOURNAL,
+    reports: ReportsDir = DEFAULT_REPORTS,
+):
+    """Show a saved drift report; no device is contacted."""
+    client, _ = authorize("report", vault, approle, journal)
+    revoke(client)
+    rep = _read_report(reports, report_id)
+    typer.echo(_json.dumps(rep.to_dict(), ensure_ascii=False, indent=2) if json else rep.to_text())
+
+
 def _read_journal(path: Path) -> list[dict]:
     try:
         return oplog.read(path)
@@ -199,8 +303,9 @@ def journal_show(
     records = _read_journal(journal)
     for r in records[-last:] if last else records:
         devices = ",".join(r.get("devices") or []) or "-"
+        report = f" report={r['report']}" if r.get("report") else ""
         typer.echo(f"{r.get('time')} {r.get('operation')} role={r.get('role') or '-'} "
-                   f"result={r.get('result')} commit={(r.get('commit') or '-')[:12]} devices={devices}")
+                   f"result={r.get('result')} commit={(r.get('commit') or '-')[:12]} devices={devices}{report}")
 
 
 @journal_app.command("verify")

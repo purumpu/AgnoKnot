@@ -39,8 +39,16 @@ class Credentials:
         return text
 
 
-def key_fingerprints(public_key: str) -> dict[str, str]:
-    """Fingerprints of an OpenSSH public key: MD5 in upper-case hex and SHA-256 in base64."""
-    blob = base64.b64decode(public_key.split()[1])
-    return {"md5": hashlib.md5(blob).hexdigest().upper(),
-            "sha256": base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")}
+def public_key_info(public_key: str) -> dict:
+    """Facts the devices show about an OpenSSH public key.
+
+    type and bits as RouterOS prints them; SHA-256 of the key blob in base64 without padding
+    (RouterOS, OpenSSH) and in upper-case hex (IOS key-hash).
+    """
+    kind, data = public_key.split()[:2]
+    blob = base64.b64decode(data)
+    digest = hashlib.sha256(blob).digest()
+    return {"type": kind.removeprefix("ssh-").split("-")[0],
+            "bits": paramiko.PKey.from_type_string(kind, blob).get_bits(),
+            "sha256": base64.b64encode(digest).decode().rstrip("="),
+            "sha256_hex": digest.hex().upper()}

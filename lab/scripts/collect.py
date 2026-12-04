@@ -27,7 +27,7 @@ def mask(text: str, key_hash: bool = True) -> str:
 def main(argv: list[str]) -> int:
     from agnoknot.deploy import collect
     from agnoknot.model import load_model
-    from agnoknot.secrets import VaultUnavailable, key_fingerprints, login, read_credentials, revoke
+    from agnoknot.secrets import VaultUnavailable, login, public_key_info, read_credentials, revoke
 
     parser = argparse.ArgumentParser(prog="collect.py")
     parser.add_argument("inventory")
@@ -59,8 +59,9 @@ def main(argv: list[str]) -> int:
         revoke(client)
 
     if args.command:
-        prints = key_fingerprints(creds.public_key)
-        print(f"# public key of {creds.username}: MD5 {prints['md5']}, SHA256 {prints['sha256']}")
+        key = public_key_info(creds.public_key)
+        print(f"# public key of {creds.username}: {key['type']} {key['bits']}, "
+              f"SHA256 {key['sha256']}, hex {key['sha256_hex']}")
         for r in results:
             print(f"### {r.device} {r.host}: {args.command}")
             print(creds.redact(mask(r.text, key_hash=False)).rstrip() if r.ok else f"FAIL {r.error}")

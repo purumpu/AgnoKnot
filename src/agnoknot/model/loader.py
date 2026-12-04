@@ -59,6 +59,15 @@ def read_yaml_at(path: str | Path, ref: str) -> dict[str, Any]:
     return _merge_documents([(path.name, _git(top, "show", f"{ref}:{rel}"))])
 
 
+def head_commit(path: str | Path) -> str | None:
+    """Git commit the model files at `path` are checked out from, or None outside a repository."""
+    path = Path(path).resolve()
+    try:
+        return _git(path if path.is_dir() else path.parent, "rev-parse", "HEAD").strip()
+    except (ModelError, OSError):
+        return None
+
+
 def _git(cwd: Path, *args: str) -> str:
     result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
     if result.returncode != 0:
