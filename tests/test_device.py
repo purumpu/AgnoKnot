@@ -1,0 +1,179 @@
+"""Commands of one device (L- lines plus negations of L+ lines) and the post-check."""
+
+from pathlib import Path
+
+import pytest
+
+from agnoknot.deploy.device import CHECKS, plan, postcheck, postcheck_commands
+from agnoknot.drift import report as r
+from agnoknot.model import load_model, parse_model
+from agnoknot.secrets import public_key_info
+from doubles import make_credentials
+from helpers import device, model_data, router
+
+ROOT = Path(__file__).parent.parent
+MODEL = load_model(ROOT / "inventory")
+CREDS = make_credentials()
+OTHER = make_credentials()
+KEY = public_key_info(CREDS.public_key)
+
+
+def accounts(*users, key=CREDS.public_key):
+    info = public_key_info(key)
+    return ["\n".join(f"{i} name={u} group=full address=" for i, u in enumerate(users)),
+            f"0 user=netops key-type=rsa bits={info['bits']} info=netops fingerprint=SHA256:{info['sha256']}="]
+
+
+def running(name):
+    """Running configuration that equals the reference: secrets as the device shows them."""
+    text = r.reference(MODEL, name, CREDS.public_key)
+    return text.replace("secret <from-vault>", "secret 9 $9$stored")
+
+
+def plan_of(name, text=None, users=("netops",), key=CREDS.public_key):
+    return plan(MODEL, name, running(name) if text is None else text, accounts(*users, key=key), CREDS)
+
+
+@pytest.mark.parametrize("name", sorted(MODEL.devices))
+def test_device_in_sync_needs_no_commands(name):
+    p = plan_of(name)
+    assert p.empty and p.warnings == []
+
+
+def test_ios_section_gets_negations_then_additions():
+    p = plan_of("core1", running("core1").replace(" description core2\n", " description temporary\n"))
+    assert p.commands == ["interface Ethernet0/1", "no description temporary", "description core2", "exit"]
+
+
+def test_ios_extra_sections_are_removed_as_a_whole():
+    extra = ("interface Vlan99\n ip address 10.9.9.1 255.255.255.0\nvlan 99\n name test\n"
+             "interface Ethernet2/0\n description temp\n no shutdown\n")
+    p = plan_of("sw1", running("sw1") + extra)
+    assert p.commands == ["no interface Vlan99", "no vlan 99", "default interface Ethernet2/0"]
+
+
+def test_ios_negations_of_special_lines():
+    text = running("core1").replace("banner motd ^CAuthorized access only^C",
+                                    "banner motd ^Cwelcome^C\nsnmp-server community public RO")
+    text = text.replace(" transport input ssh\n", " transport input ssh\n password 7 0822455D0A16\n")
+    p = plan_of("core1", text + "no ip source-route\n")
+    assert "ip source-route" in p.commands and "no banner motd" in p.commands and "banner motd ^CAuthorized access only^C" in p.commands
+    assert p.commands[-3:] == ["line vty 0 4", "no password", "exit"]
+    assert p.warnings == ["cannot undo 'snmp-server community <masked> RO': its secret is unknown"]
+
+
+def test_missing_lines_get_real_secrets_that_are_never_shown():
+    text = running("core1").replace("username netops privilege 15 secret 9 $9$stored\n", "")
+    text = text.replace("archive\n path unix:agnoknot\n maximum 5\n", "")
+    p = plan_of("core1", text)
+    assert p.prepare == ["archive", "path unix:agnoknot", "maximum 5", "exit"]
+    assert f"username netops privilege 15 secret {CREDS.password}" in p.commands
+    assert "username netops privilege 15 secret <masked>" in p.shown()
+    assert CREDS.password not in "\n".join(p.shown())
+
+
+def test_replaced_key_is_swapped_in_the_pubkey_chain():
+    p = plan_of("core1", r.reference(MODEL, "core1", OTHER.public_key))
+    old = public_key_info(OTHER.public_key)["sha256_hex"]
+    assert p.commands == ["ip ssh pubkey-chain", "username netops", f"no key-hash ssh-rsa {old}",
+                          f"key-hash ssh-rsa {KEY['sha256_hex']}", "exit", "exit"]
+
+
+def test_accounts_outside_the_model_are_removed_separately():
+    text = running("core1").replace("ip ssh pubkey-chain\n", "ip ssh pubkey-chain\n username admin\n"
+                                    "  key-hash ssh-rsa 00FF\n") + "username admin privilege 15 secret 9 $9$x\n"
+    p = plan_of("core1", text)
+    assert p.commands == [] and not p.empty
+    assert p.accounts == ["ip ssh pubkey-chain", "no username admin", "exit", "no username admin"]
+    users, keys = accounts("admin", "netops")
+    ros = plan(MODEL, "dist1", running("dist1"), [users, keys + "\n1 " + keys[2:].replace("user=netops", "user=admin")],
+               CREDS)
+    assert ros.commands == [] and ros.accounts == ["/user remove [find name=admin]"] and ros.warnings == []
+
+
+def test_changed_netops_password_line_is_replaced_not_removed():
+    text = running("core1").replace("username netops privilege 15", "username netops privilege 1")
+    p = plan_of("core1", text)
+    assert p.commands == [f"username netops privilege 15 secret {CREDS.password}"] and p.accounts == []
+
+
+def test_routeros_removes_extra_objects_and_resets_settings():
+    text = running("dist1") + "/ip address add address=10.9.9.1/24 interface=ether5\n"
+    text = text.replace("/ip dns set servers=10.255.0.10 vrf=mgmt",
+                        "/ip dns set allow-remote-requests=yes servers=10.255.0.9 vrf=mgmt")
+    text = text.replace("comment=sw1", 'comment="temp link"') + "/ip cloud set ddns-enabled=yes\n/ip route\nprint\n"
+    p = plan_of("dist1", text)
+    assert "cannot undo '/ip route print'" in p.warnings
+    p.warnings.remove("cannot undo '/ip route print'")
+    assert p.commands[:1] == ["/ip address remove [find address=10.9.9.1/24 interface=ether5]"]
+    assert "/ip dns set servers=10.255.0.10 vrf=mgmt" in p.commands
+    assert "/interface ethernet set [ find default-name=ether2 ] comment=sw1" in p.commands
+    assert sorted(p.warnings) == [
+        "'/ip dns set allow-remote-requests=yes servers=10.255.0.9 vrf=mgmt': allow-remote-requests keep their values",
+        "cannot undo '/ip cloud set ddns-enabled=yes': the reference sets nothing for it"]
+
+
+def test_routeros_accounts_are_left_to_provisioning():
+    p = plan_of("dist1", key=OTHER.public_key)
+    assert p.commands == [] and len(p.warnings) == 2
+    assert all("managed by provisioning" in w for w in p.warnings)
+
+
+def test_frr_keeps_interfaces_and_removes_their_lines():
+    p = plan_of("wan1", running("wan1") + "interface eth3\n description temp\nexit\nip route 10.9.0.0/16 172.16.0.1\n"
+                                          "interface eth1\n description vpn1\nexit\n")
+    assert p.commands == ["no ip route 10.9.0.0/16 172.16.0.1", "interface eth3", "no description temp", "exit"]
+
+
+# Post-check over the outputs of postcheck_commands().
+
+IOS_BRIEF = """Interface              IP-Address      OK? Method Status                Protocol
+Ethernet0/1            10.0.0.1        YES NVRAM  up                    up
+Ethernet0/2            10.0.10.1       YES NVRAM  administratively down down
+Ethernet0/3            unassigned      YES NVRAM  administratively down down"""
+IOS_ROUTES = """      10.0.0.0/8 is variably subnetted, 6 subnets, 3 masks
+S        10.0.1.0/30 [1/0] via 10.0.0.2
+S        10.0.20.0/24 [1/0] via 10.0.0.2"""
+
+
+def test_ios_postcheck_finds_down_interfaces_and_missing_routes():
+    dev = MODEL.devices["core1"]
+    assert postcheck_commands(dev) == list(CHECKS["ios"][:2])
+    assert postcheck(MODEL, dev, [IOS_BRIEF, IOS_ROUTES]) == [
+        "interface Ethernet0/2 is not up", "route 10.0.50.0/24 via 10.0.0.2 is not installed"]
+
+
+def test_ios_route_without_length_in_a_classful_network():
+    data = model_data([router("r1", {"eth1": "10.0.0.1/30"}), router("r2", {"eth1": "10.0.0.2/30"})],
+                      [("r1:eth1", "r2:eth1")], vlans=(),
+                      routes=[("r1", "10.0.20.0/24", "10.0.0.2")])
+    device(data, "r1")["platform"] = "ios"
+    model = parse_model(data)
+    routes = "      10.0.0.0/24 is subnetted, 1 subnets\nS        10.0.20.0 [1/0] via 10.0.0.2"
+    up = "Ethernet0/1 10.0.0.1 YES NVRAM up up\neth1 10.0.0.1 YES NVRAM up up"
+    assert postcheck(model, model.devices["r1"], [up, routes]) == []
+    other = routes.replace("via 10.0.0.2", "via 10.0.0.6")
+    assert postcheck(model, model.devices["r1"], [up, other]) == ["route 10.0.20.0/24 via 10.0.0.2 is not installed"]
+
+
+def test_routeros_postcheck_reads_flags_and_probes():
+    dev = MODEL.devices["br1"]
+    commands = postcheck_commands(dev)
+    assert commands[-1] == "/ping 10.0.50.10 count=2"
+    interfaces = ("0  R name=ether1 default-name=ether1 type=ether\n1  R name=ether2 default-name=ether2 type=ether\n"
+                  "2  X name=ether3 default-name=ether3 type=ether")
+    routes = "0  As dst-address=0.0.0.0/0 routing-table=main gateway=172.16.0.5 distance=1"
+    assert postcheck(MODEL, dev, [interfaces, routes, "sent=2 received=2 packet-loss=0%"]) == [
+        "interface ether3 is not up"]
+    inactive = routes.replace("As", "s")
+    assert postcheck(MODEL, dev, [interfaces.replace("X", "R"), inactive, "sent=2 received=0 packet-loss=100%"]) == [
+        "route 0.0.0.0/0 via 172.16.0.5 is not installed", "probe 10.0.50.10 does not answer"]
+
+
+def test_frr_postcheck_needs_selected_routes():
+    dev = MODEL.devices["wan1"]
+    brief = "Interface Status VRF Addresses\neth1 up default 172.16.0.2/30\neth2 up default 172.16.0.5/30"
+    routes = ("S>* 10.0.0.0/16 [1/0] via 172.16.0.1, eth1, weight 1, 00:00:05\n"
+              "S   10.0.50.0/24 [1/0] via 172.16.0.6 inactive")
+    assert postcheck(MODEL, dev, [brief, routes]) == ["route 10.0.50.0/24 via 172.16.0.6 is not installed"]
+    assert postcheck(MODEL, dev, [brief, routes.replace("S   10.0.50", "S>* 10.0.50")]) == []

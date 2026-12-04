@@ -84,6 +84,7 @@ class Device:
     stp: Stp = Stp()
     interfaces: dict[str, Interface] = field(default_factory=dict)
     ports: tuple[str, ...] = ()  # every port of the device by its platform profile; empty without a profile
+    probes: tuple[IPv4Address, ...] = ()  # addresses the device must reach after a deployment
 
 
 @dataclass(frozen=True)

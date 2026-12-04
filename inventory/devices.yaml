@@ -63,6 +63,7 @@ devices:
     interfaces:
       - {name: ether2, mode: routed, ipv4: 172.16.0.6/30, description: wan1}
       - {name: ether3, mode: routed, ipv4: 10.0.50.1/24, description: branch LAN}
+    probes: [10.0.50.10]  # lan1, the branch LAN host outside the model
 
   - name: srv1
     platform: linux

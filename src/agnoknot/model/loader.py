@@ -174,6 +174,7 @@ def _build(data: dict[str, Any]) -> Model:
             ),
             interfaces=interfaces,
             ports=tuple(data.get("profiles", {}).get(d.get("profile"), {}).get("ports", [])),
+            probes=tuple(IPv4Address(p) for p in d.get("probes", [])),
         )
 
     links = [

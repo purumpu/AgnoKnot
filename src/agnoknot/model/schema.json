@@ -188,6 +188,11 @@
         "interfaces": {
           "type": "array",
           "items": {"$ref": "#/$defs/interface"}
+        },
+        "probes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/ipv4"}
         }
       }
     },

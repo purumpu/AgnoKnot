@@ -94,7 +94,8 @@ def mask_secrets(line: str, key_hash: bool = True) -> str:
     return SECRET_ARGS.sub(lambda m: f"{m.group(1)}={MASK}", line)
 
 
-def normalize(text: str, platform: str, management_interface: str | None = None, key_hash: bool = True) -> list[str]:
+def normalize(text: str, platform: str, management_interface: str | None = None, key_hash: bool = True,
+              mask: bool = True, ordered: bool = False) -> list[str]:
     """Comparable lines of a configuration.
 
     Volatile lines and image defaults are dropped and secrets masked; nested lines carry their parent
@@ -102,7 +103,8 @@ def normalize(text: str, platform: str, management_interface: str | None = None,
     VRF and the routes in that VRF are dropped, while services reached through the VRF stay compared;
     RouterOS and Linux lines are sorted because their order does not matter.
     With key_hash=False public key fingerprints are compared: the intended text must then carry the
-    expected value instead of the placeholder.
+    expected value instead of the placeholder. mask=False keeps secrets (only for building commands,
+    never for output); ordered=True keeps the order of the text on every platform.
     """
     volatile = [re.compile(p) for p in VOLATILE[platform]]
     implicit = [re.compile(p) for p in IMPLICIT[platform]]
@@ -111,12 +113,13 @@ def normalize(text: str, platform: str, management_interface: str | None = None,
         lines = _routeros_lines(text, volatile)
     else:
         lines = _nested_lines(text, volatile, implicit)
-    lines = [mask_secrets(l, key_hash) for l in lines]
+    if mask:
+        lines = [mask_secrets(l, key_hash) for l in lines]
     if management_interface:
         vrf = management_vrf(lines, platform, management_interface)
         lines = [l for l in lines if not _is_management(l, platform, management_interface, vrf)]
     lines = [l for l in lines if not any(p.fullmatch(l) for p in defaults)]
-    return sorted(lines) if SORTED[platform] else lines
+    return sorted(lines) if SORTED[platform] and not ordered else lines
 
 
 def routeros_accounts(users: str, keys: str) -> list[str]:
