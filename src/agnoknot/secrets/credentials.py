@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import io
 from dataclasses import dataclass
 
@@ -35,3 +37,10 @@ class Credentials:
         for value in sorted({v for v in values if len(v) >= 4}, key=len, reverse=True):
             text = text.replace(value, HIDDEN)
         return text
+
+
+def key_fingerprints(public_key: str) -> dict[str, str]:
+    """Fingerprints of an OpenSSH public key: MD5 in upper-case hex and SHA-256 in base64."""
+    blob = base64.b64decode(public_key.split()[1])
+    return {"md5": hashlib.md5(blob).hexdigest().upper(),
+            "sha256": base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")}

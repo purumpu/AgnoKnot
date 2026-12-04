@@ -70,6 +70,12 @@ sudo make lab-unisolate   # прибрати таблицю nftables
 
 Журнали підготовки (`provision-*.log`), перевірок (`check-*.log`) і збору конфігурацій
 (`collect-*.log`, `running/<пристрій>.cfg`, `sudo make lab-collect`) — у `lab/logs/`.
+Команди з пристроями виконуються в контейнері системи з обліковими даними з Vault; роль задає
+`ROLE` (за замовчуванням `engineer`). Вивід команди лише для читання, з маскуванням секретів:
+
+```sh
+sudo make lab-show ARGS="--device core1 --command 'show file systems'"   # -> lab/logs/show-*.log
+```
 
 ## Після перезавантаження хоста
 

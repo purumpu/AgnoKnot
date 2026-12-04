@@ -1,68 +1,82 @@
-"""Save the running configuration of every lab device, logged in as netops with the key.
+"""Read from every lab device as the automation account; credentials come only from Vault.
 
-Runs inside the system container: python /opt/lab/collect.py /work/inventory /tmp/running
-Writes <device>.cfg per device with secrets masked; prints one OK/FAIL line per device.
-The private key of netops is read from the environment variable NETOPS_KEY and never printed.
+Runs inside the system container:
+  python /opt/lab/collect.py /work/inventory DIR                      running configurations to DIR/<device>.cfg
+  python /opt/lab/collect.py /work/inventory --command CMD [--device D]...   output of a read-only command
+Vault is VAULT_ADDR, the AppRole of the caller is AGNOKNOT_APPROLE (default /run/approle/engineer).
+Secrets are masked in every output; the token is revoked at the end. Exit code 3: Vault unavailable.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
-import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-USER = "netops"
-COMMAND = {"ios": "show running-config", "routeros": "/export terse",
-           "linux": "vtysh -c 'show running-config'"}
+DEFAULT_VAULT = "http://10.255.0.5:8200"
+DEFAULT_APPROLE = "/run/approle/engineer"
 
 
-def mask(text: str) -> str:
+def mask(text: str, key_hash: bool = True) -> str:
     from agnoknot.drift.normalize import mask_secrets
 
-    return "\n".join(mask_secrets(line) for line in text.splitlines()) + "\n"
+    return "\n".join(mask_secrets(line, key_hash) for line in text.splitlines()) + "\n"
 
 
-def collect(dev, key_file: str, out: Path) -> str:
-    from netmiko import ConnectHandler
+def main(argv: list[str], make_client=None) -> int:
+    import hvac
 
-    host = str(dev.management.ipv4.ip)
-    params = dict(device_type=dev.management.netmiko, host=host, username=USER,
-                  use_keys=True, key_file=key_file, allow_agent=False, fast_cli=False)
-    try:
-        with ConnectHandler(**params) as conn:
-            text = conn.send_command(COMMAND[dev.platform], read_timeout=120)
-    except Exception as exc:  # report every device, do not stop on the first one
-        return f"FAIL {dev.name} {host}: {type(exc).__name__}: {exc}"
-    if not text.strip():
-        return f"FAIL {dev.name} {host}: empty output of '{COMMAND[dev.platform]}'"
-    (out / f"{dev.name}.cfg").write_text(mask(text), encoding="utf-8")
-    return f"OK   {dev.name} {host}: {len(text.splitlines())} lines of '{COMMAND[dev.platform]}'"
-
-
-def main(argv: list[str]) -> int:
+    from agnoknot.deploy import collect
     from agnoknot.model import load_model
+    from agnoknot.secrets import VaultUnavailable, key_fingerprints, login, read_credentials, revoke
 
-    if len(argv) != 2:
-        print("usage: collect.py <inventory> <output directory>", file=sys.stderr)
-        return 2
-    if not os.environ.get("NETOPS_KEY"):
-        print("missing environment variable: NETOPS_KEY", file=sys.stderr)
-        return 2
-    model = load_model(argv[0])
-    out = Path(argv[1])
-    out.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(prog="collect.py")
+    parser.add_argument("inventory")
+    parser.add_argument("output", nargs="?", help="directory for <device>.cfg")
+    parser.add_argument("--command", help="read-only command to run instead of saving configurations")
+    parser.add_argument("--device", action="append", help="only these devices")
+    args = parser.parse_args(argv)
+    if (args.output is None) == (args.command is None):
+        parser.error("give either an output directory or --command")
+    model = load_model(args.inventory)
+    unknown = set(args.device or ()) - set(model.devices)
+    if unknown:
+        parser.error(f"unknown devices: {', '.join(sorted(unknown))}")
+    devices = sorted(args.device or model.devices)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        key_file = Path(tmp) / "netops_key"
-        key_file.write_text(os.environ["NETOPS_KEY"].strip() + "\n")
-        key_file.chmod(0o600)
-        devices = sorted(model.devices.values(), key=lambda d: d.name)
-        with ThreadPoolExecutor(max_workers=16) as pool:
-            results = list(pool.map(lambda d: collect(d, str(key_file), out), devices))
-    print("\n".join(results))
-    return 1 if any(r.startswith("FAIL") for r in results) else 0
+    try:
+        client = login(os.environ.get("VAULT_ADDR", DEFAULT_VAULT), os.environ.get("AGNOKNOT_APPROLE", DEFAULT_APPROLE),
+                       make_client or hvac.Client)
+        try:
+            creds = read_credentials(client)
+        except VaultUnavailable:
+            revoke(client)
+            raise
+    except VaultUnavailable as exc:
+        print(f"FAIL vault: {exc}; no device was contacted")
+        return 3
+    try:
+        results = collect.fetch(model, devices, creds, args.command)
+    finally:
+        revoke(client)
+
+    if args.command:
+        prints = key_fingerprints(creds.public_key)
+        print(f"# public key of {creds.username}: MD5 {prints['md5']}, SHA256 {prints['sha256']}")
+        for r in results:
+            print(f"### {r.device} {r.host}: {args.command}")
+            print(creds.redact(mask(r.text, key_hash=False)).rstrip() if r.ok else f"FAIL {r.error}")
+    else:
+        out = Path(args.output)
+        out.mkdir(parents=True, exist_ok=True)
+        for r in results:
+            if r.ok:
+                (out / f"{r.device}.cfg").write_text(creds.redact(mask(r.text)), encoding="utf-8")
+                print(f"OK   {r.device} {r.host}: {len(r.text.splitlines())} lines")
+            else:
+                print(f"FAIL {r.device} {r.host}: {r.error}")
+    return 1 if any(not r.ok for r in results) else 0
 
 
 if __name__ == "__main__":

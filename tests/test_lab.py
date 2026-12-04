@@ -176,29 +176,83 @@ def test_routeros_commands():
 
 
 def test_collected_configuration_has_no_secrets():
-    """Password hashes and key fingerprints are masked before a configuration is saved."""
+    """Password hashes are always masked; the public key fingerprint only when it is not asked for."""
     text = "username netops privilege 15 secret 9 $9$hash\n ip ssh pubkey-chain\n  key-hash ssh-rsa 0A1B netops\n"
-    masked = lab_script("collect").mask(text)
+    collect = lab_script("collect")
+    masked = collect.mask(text)
     assert "$9$hash" not in masked and "0A1B" not in masked
     assert "key-hash ssh-rsa <masked> netops" in masked
+    shown = collect.mask(text, key_hash=False)
+    assert "$9$hash" not in shown and "key-hash ssh-rsa 0A1B netops" in shown
 
 
-def test_collect_writes_one_file_per_device(tmp_path, monkeypatch):
-    """Every device gets <device>.cfg; a failed device is reported and makes the exit code 1."""
+@pytest.fixture
+def lab_vault(tmp_path, monkeypatch):
+    from doubles import FakeVault, make_credentials
+
+    vault = FakeVault(make_credentials())
+    monkeypatch.setenv("AGNOKNOT_APPROLE", str(vault.write_approle(tmp_path / "approle", "engineer")))
+    return vault
+
+
+def fake_fetch(collect_module, calls):
+    from agnoknot.deploy.collect import Fetched
+
+    def fetch(model, devices, creds, command=None):
+        calls.append((devices, command, creds.username))
+        return [Fetched(d, "h", error="TimeoutError") if d == "br1" else
+                Fetched(d, "h", text=f"{command or d} secret 9 $9$hash\n") for d in devices]
+    return fetch
+
+
+def test_collect_writes_one_file_per_device(tmp_path, monkeypatch, lab_vault, capsys):
+    """Credentials come from Vault; every device gets <device>.cfg; a failed device makes the exit code 1."""
+    import agnoknot.deploy.collect as deploy_collect
+
+    calls = []
+    monkeypatch.setattr(deploy_collect, "fetch", fake_fetch(deploy_collect, calls))
     collect = lab_script("collect")
-    monkeypatch.setenv("NETOPS_KEY", "key-placeholder")
-
-    def fake(dev, key_file, out):
-        if dev.name == "br1":
-            return "FAIL br1"
-        (out / f"{dev.name}.cfg").write_text(collect.COMMAND[dev.platform])
-        return f"OK   {dev.name}"
-
-    monkeypatch.setattr(collect, "collect", fake)
-    assert collect.main([str(ROOT / "inventory"), str(tmp_path / "running")]) == 1
+    assert collect.main([str(ROOT / "inventory"), str(tmp_path / "running")], lab_vault.client) == 1
     files = {p.stem for p in (tmp_path / "running").iterdir()}
     assert files == set(load_model(ROOT / "inventory").devices) - {"br1"}
-    assert (tmp_path / "running" / "srv1.cfg").read_text() == "vtysh -c 'show running-config'"
+    assert (tmp_path / "running" / "srv1.cfg").read_text() == "srv1 secret <masked>\n"
+    assert "FAIL br1 h: TimeoutError" in capsys.readouterr().out
+    assert calls[0][2] == "netops" and lab_vault.tokens == {}
+
+
+def test_show_runs_one_command_on_chosen_devices(monkeypatch, lab_vault, capsys):
+    import agnoknot.deploy.collect as deploy_collect
+
+    calls = []
+    monkeypatch.setattr(deploy_collect, "fetch", fake_fetch(deploy_collect, calls))
+    collect = lab_script("collect")
+    args = [str(ROOT / "inventory"), "--device", "core1", "--command", "show file systems"]
+    assert collect.main(args, lab_vault.client) == 0
+    out = capsys.readouterr().out
+    assert calls == [(["core1"], "show file systems", "netops")]
+    assert "# public key of netops: MD5 " in out and "### core1 h: show file systems" in out
+    assert "$9$hash" not in out
+
+
+def test_collect_stops_before_devices_without_vault(tmp_path, monkeypatch, lab_vault, capsys):
+    import agnoknot.deploy.collect as deploy_collect
+
+    calls = []
+    monkeypatch.setattr(deploy_collect, "fetch", fake_fetch(deploy_collect, calls))
+    collect = lab_script("collect")
+    lab_vault.up = False
+    assert collect.main([str(ROOT / "inventory"), str(tmp_path)], lab_vault.client) == 3
+    lab_vault.up = True
+    monkeypatch.setenv("AGNOKNOT_APPROLE", str(lab_vault.write_approle(tmp_path / "approle", "auditor")))
+    assert collect.main([str(ROOT / "inventory"), str(tmp_path)], lab_vault.client) == 3
+    assert calls == [] and "no device was contacted" in capsys.readouterr().out
+    assert lab_vault.tokens == {}
+
+
+@pytest.mark.parametrize("args", [[], ["out", "--command", "x"], ["--device", "nope", "--command", "x"]])
+def test_collect_arguments(args):
+    with pytest.raises(SystemExit):
+        lab_script("collect").main([str(ROOT / "inventory"), *args])
 
 
 @pytest.mark.parametrize("key_works, created, result", [

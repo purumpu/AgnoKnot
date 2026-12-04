@@ -25,6 +25,9 @@ LOGS       := lab/logs
 VAULT_ADDR := http://10.255.0.5:8200
 VAULT_UID  ?= 100
 STAMP       = $(shell date +%Y%m%d-%H%M%S)
+# Role of the caller for commands that log in to Vault: engineer, scheduler or auditor.
+ROLE       ?= engineer
+APPROLE     = -e AGNOKNOT_APPROLE=/run/approle/$(ROLE)
 
 # Secrets go to docker exec through the environment of the docker client only.
 define provision
@@ -40,7 +43,7 @@ define provision
 endef
 
 .PHONY: lab-secrets lab-build lab-isolate lab-unisolate lab-up lab-provision lab-down lab-check \
-	lab-collect lab-scale-up lab-scale-down secrets-present vault-data
+	lab-collect lab-show lab-scale-up lab-scale-down secrets-present vault-data
 
 lab-secrets:
 	lab/scripts/secrets.sh $(LAB_SECRETS)
@@ -102,15 +105,22 @@ lab-check:
 	} 2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
 
 # Running configurations of all devices -> lab/logs/running/<device>.cfg (secrets masked).
-# Every run writes to its own directory in the system container, so no stale files are copied.
-lab-collect: secrets-present
+# Credentials come from Vault with the AppRole of ROLE. Every run writes to its own directory
+# in the system container, so no stale files are copied.
+lab-collect:
 	@mkdir -p $(LOGS)/running; log=$(LOGS)/collect-$(STAMP).log; dir=/tmp/running-$(STAMP); \
-	export NETOPS_KEY="$$(cat $(LAB_SECRETS)/netops_key)"; \
-	{ docker exec -e NETOPS_KEY clab-agnoknot-agnoknot python /opt/lab/collect.py /work/inventory $$dir \
+	{ docker exec $(APPROLE) clab-agnoknot-agnoknot python /opt/lab/collect.py /work/inventory $$dir \
 		|| status=$$?; \
-	  docker cp clab-agnoknot-agnoknot:$$dir/. $(LOGS)/running/; \
+	  docker cp clab-agnoknot-agnoknot:$$dir/. $(LOGS)/running/ || status=$${status:-1}; \
 	  exit $${status:-0}; \
 	} 2>&1 | tee $$log || status=$$?; chown -R $(LAB_OWNER): $$log $(LOGS)/running; exit $${status:-0}
+
+# Output of a read-only command, secrets masked:
+# sudo make lab-show ARGS="--device core1 --command 'show file systems'"
+lab-show:
+	@mkdir -p $(LOGS); log=$(LOGS)/show-$(STAMP).log; \
+	docker exec $(APPROLE) clab-agnoknot-agnoknot python /opt/lab/collect.py /work/inventory $(ARGS) \
+		2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
 
 lab-scale-up: secrets-present lab-isolate
 	@if [ -z "$(FORCE)" ] && [ -n "$$(docker ps -q --filter label=containerlab=agnoknot)" ]; then \

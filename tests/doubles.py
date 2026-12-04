@@ -34,6 +34,38 @@ def read_policies() -> dict[str, dict[str, set[str]]]:
     }
 
 
+class SpyConnections:
+    """Spy: stands in for netmiko.ConnectHandler, answers commands from a table and records every call.
+
+    outputs maps (host, command) or command to the text returned; hosts in `down` refuse the connection.
+    """
+
+    def __init__(self, outputs: dict, down=()):
+        self.outputs, self.down = outputs, set(down)
+        self.opened: list[dict] = []
+        self.sent: list[tuple[str, str]] = []
+
+    def __call__(self, **params):
+        self.opened.append(params)
+        host = params["host"]
+        if host in self.down:
+            raise TimeoutError(f"connection to {host} timed out")
+        spy = self
+
+        class Session:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def send_command(self, command, read_timeout=None):
+                spy.sent.append((host, command))
+                return spy.outputs.get((host, command), spy.outputs.get(command, ""))
+
+        return Session()
+
+
 class FakeVault:
     """Fake: Vault in memory with AppRole, token lookup and kv v2, enforcing the policies of the repository.
 
