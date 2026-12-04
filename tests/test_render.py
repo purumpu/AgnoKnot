@@ -143,6 +143,8 @@ def test_ios_base_configuration_and_management_vrf(five_nodes_data):
         assert line in text
     vty = text.index("line vty 0 4")
     assert text[vty + 1:vty + 3] == [" login local", " transport input ssh"]
+    archive = text.index("archive")
+    assert text[archive + 1:archive + 3] == [" path unix:agnoknot", " maximum 5"]
 
 
 def test_unused_ports_are_shut_down(five_nodes_data):

@@ -14,6 +14,11 @@ ip name-server{{ vrf }} {{ server }}
 {% if switching %}
 {{ l2.spanning_tree() -}}
 {% endif %}
+{# Saved copies for the revert timer of a deployment; IOL has no flash:, unix: is its disk. #}
+archive
+ path unix:agnoknot
+ maximum 5
+!
 {% for user in services.users %}
 username {{ user }} privilege 15 secret {{ secret }}
 {% if loop.last %}
