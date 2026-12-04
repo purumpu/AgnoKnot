@@ -10,7 +10,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Optional
 
-import hvac
 import typer
 
 from agnoknot.cli import journal as oplog
@@ -25,8 +24,6 @@ from agnoknot.verify import DeltaError, diff, load_delta, preflight
 OK, REJECTED, USAGE, VAULT, DENIED = 0, 1, 2, 3, 4
 PARTIAL, STOPPED, INTERVENTION = 5, 6, 7
 BROKEN = 1  # journal verify: the chain is broken
-
-VAULT_CLIENT = hvac.Client  # replaced by a fake Vault in the tests
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="Configuration management of a heterogeneous network.")
 journal_app = typer.Typer(no_args_is_help=True, help="Operation journal.")
@@ -55,7 +52,7 @@ def authorize(operation: str, vault: str, approle: Path, journal: Path):
     Returns the Vault client (its token is revoked by the caller) and the role.
     """
     try:
-        client = login(vault, approle, VAULT_CLIENT)
+        client = login(vault, approle)
         role = role_of(client)
     except VaultUnavailable as exc:
         oplog.append(journal, {"operation": operation, "role": None, "result": "vault_unavailable",

@@ -80,7 +80,7 @@ def test_role_matrix_follows_the_actors():
 @pytest.fixture
 def vault(monkeypatch):
     fake = FakeVault(make_credentials())
-    monkeypatch.setattr(cli, "VAULT_CLIENT", fake.client)
+    monkeypatch.setattr("agnoknot.secrets.vault.CLIENT", fake.client)
     return fake
 
 

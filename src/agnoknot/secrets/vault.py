@@ -12,6 +12,7 @@ from agnoknot.secrets.credentials import Credentials
 MOUNT = "secret"
 DEVICES = "lab/devices"
 POLICY_PREFIX = "agnoknot-"
+CLIENT = hvac.Client  # the tests put a fake Vault here
 
 
 class VaultUnavailable(Exception):
@@ -25,8 +26,9 @@ def _guard(what: str, action):
         raise VaultUnavailable(f"{what}: {type(exc).__name__}: {exc}".rstrip(": ")) from None
 
 
-def login(addr: str, approle_dir: str | Path, make_client=hvac.Client) -> hvac.Client:
+def login(addr: str, approle_dir: str | Path, make_client=None) -> hvac.Client:
     """Log in with role_id and secret_id from approle_dir; the token lives only in the client."""
+    make_client = make_client or CLIENT
     folder = Path(approle_dir)
     try:
         role_id = (folder / "role_id").read_text().strip()

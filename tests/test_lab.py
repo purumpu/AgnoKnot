@@ -191,6 +191,7 @@ def lab_vault(tmp_path, monkeypatch):
     from doubles import FakeVault, make_credentials
 
     vault = FakeVault(make_credentials())
+    monkeypatch.setattr("agnoknot.secrets.vault.CLIENT", vault.client)
     monkeypatch.setenv("AGNOKNOT_APPROLE", str(vault.write_approle(tmp_path / "approle", "engineer")))
     return vault
 
@@ -212,7 +213,7 @@ def test_collect_writes_one_file_per_device(tmp_path, monkeypatch, lab_vault, ca
     calls = []
     monkeypatch.setattr(deploy_collect, "fetch", fake_fetch(deploy_collect, calls))
     collect = lab_script("collect")
-    assert collect.main([str(ROOT / "inventory"), str(tmp_path / "running")], lab_vault.client) == 1
+    assert collect.main([str(ROOT / "inventory"), str(tmp_path / "running")]) == 1
     files = {p.stem for p in (tmp_path / "running").iterdir()}
     assert files == set(load_model(ROOT / "inventory").devices) - {"br1"}
     assert (tmp_path / "running" / "srv1.cfg").read_text() == "srv1 secret <masked>\n"
@@ -227,7 +228,7 @@ def test_show_runs_one_command_on_chosen_devices(monkeypatch, lab_vault, capsys)
     monkeypatch.setattr(deploy_collect, "fetch", fake_fetch(deploy_collect, calls))
     collect = lab_script("collect")
     args = [str(ROOT / "inventory"), "--device", "core1", "--command", "show file systems"]
-    assert collect.main(args, lab_vault.client) == 0
+    assert collect.main(args) == 0
     out = capsys.readouterr().out
     assert calls == [(["core1"], "show file systems", "netops")]
     assert "# public key of netops: MD5 " in out and "### core1 h: show file systems" in out
@@ -241,10 +242,10 @@ def test_collect_stops_before_devices_without_vault(tmp_path, monkeypatch, lab_v
     monkeypatch.setattr(deploy_collect, "fetch", fake_fetch(deploy_collect, calls))
     collect = lab_script("collect")
     lab_vault.up = False
-    assert collect.main([str(ROOT / "inventory"), str(tmp_path)], lab_vault.client) == 3
+    assert collect.main([str(ROOT / "inventory"), str(tmp_path)]) == 3
     lab_vault.up = True
     monkeypatch.setenv("AGNOKNOT_APPROLE", str(lab_vault.write_approle(tmp_path / "approle", "auditor")))
-    assert collect.main([str(ROOT / "inventory"), str(tmp_path)], lab_vault.client) == 3
+    assert collect.main([str(ROOT / "inventory"), str(tmp_path)]) == 3
     assert calls == [] and "no device was contacted" in capsys.readouterr().out
     assert lab_vault.tokens == {}
 

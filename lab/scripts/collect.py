@@ -24,9 +24,7 @@ def mask(text: str, key_hash: bool = True) -> str:
     return "\n".join(mask_secrets(line, key_hash) for line in text.splitlines()) + "\n"
 
 
-def main(argv: list[str], make_client=None) -> int:
-    import hvac
-
+def main(argv: list[str]) -> int:
     from agnoknot.deploy import collect
     from agnoknot.model import load_model
     from agnoknot.secrets import VaultUnavailable, key_fingerprints, login, read_credentials, revoke
@@ -46,8 +44,7 @@ def main(argv: list[str], make_client=None) -> int:
     devices = sorted(args.device or model.devices)
 
     try:
-        client = login(os.environ.get("VAULT_ADDR", DEFAULT_VAULT), os.environ.get("AGNOKNOT_APPROLE", DEFAULT_APPROLE),
-                       make_client or hvac.Client)
+        client = login(os.environ.get("VAULT_ADDR", DEFAULT_VAULT), os.environ.get("AGNOKNOT_APPROLE", DEFAULT_APPROLE))
         try:
             creds = read_credentials(client)
         except VaultUnavailable:
