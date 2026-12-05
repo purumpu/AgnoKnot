@@ -95,6 +95,11 @@ def test_frr_drift():
     ('/user add group=full name=netops password="a b"', "/user add group=full name=netops password=<masked>"),
     ("/interface wifi security add passphrase=x wpa2-pre-shared-key=y",
      "/interface wifi security add passphrase=<masked> wpa2-pre-shared-key=<masked>"),
+    ("snmp-server community public RO", "snmp-server community <masked> RO"),
+    ("/snmp community add addresses=10.255.0.0/24 name=monitor",
+     "/snmp community add addresses=10.255.0.0/24 name=monitor"),
+    ("/snmp community set [ find default=yes ] authentication-password=x",
+     "/snmp community set [ find default=yes ] authentication-password=<masked>"),
 ])
 def test_secrets_are_masked(line, masked):
     """Secrets never reach a diff or a log."""

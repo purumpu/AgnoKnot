@@ -86,9 +86,11 @@ def mask_secrets(line: str, key_hash: bool = True) -> str:
     """Replace passwords, secrets and keys so they never reach a diff or a log.
 
     The hash type goes with the value: a secret given in clear text and its stored hash compare equal.
-    With key_hash=False the fingerprint of a public key (not a secret) is kept.
+    With key_hash=False the fingerprint of a public key (not a secret) is kept. A RouterOS line (a path
+    such as /snmp community) keeps its words: only the values of its secret arguments are masked.
     """
-    line = SECRET_WORDS.sub(lambda m: f"{m.group(1)} {MASK}", line)
+    if not line.startswith("/"):
+        line = SECRET_WORDS.sub(lambda m: f"{m.group(1)} {MASK}", line)
     if key_hash:
         line = KEY_HASH.sub(lambda m: f"{m.group(1)} {MASK}", line)
     return SECRET_ARGS.sub(lambda m: f"{m.group(1)}={MASK}", line)
