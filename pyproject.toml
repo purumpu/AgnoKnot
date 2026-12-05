@@ -39,4 +39,5 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not lab'"
+markers = ["lab: needs the running lab; run inside the system container with make test-lab"]

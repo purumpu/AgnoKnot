@@ -92,7 +92,11 @@ sudo make lab-rollback ARGS="--device br1"                     # службов�
 sudo make lab-drift ROLE=scheduler                             # аудит дрейфу
 sudo make lab-report ROLE=auditor ARGS="list"                  # збережені звіти
 sudo make lab-journal ROLE=auditor ARGS="verify"               # цілісність журналу
+sudo make test-lab                                             # повне розгортання, далі дрейф 0 на всіх пристроях
 ```
+
+`test-lab` запускає в контейнері системи тести з позначкою `lab` (`tests/test_stand.py`); звичайний
+`pytest` їх пропускає.
 
 ## Після перезавантаження хоста
 

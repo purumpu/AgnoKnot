@@ -46,7 +46,7 @@ define provision
 endef
 
 .PHONY: lab-secrets lab-build lab-isolate lab-unisolate lab-up lab-provision lab-down lab-check \
-	lab-collect lab-show lab-deploy lab-rollback lab-drift lab-report lab-journal lab-scale-up lab-scale-down \
+	lab-collect lab-show lab-deploy lab-rollback lab-drift lab-report lab-journal test-lab lab-scale-up lab-scale-down \
 	secrets-present vault-data
 
 lab-secrets:
@@ -129,29 +129,34 @@ lab-show:
 # The system itself, as ROLE: the model is read from the mounted repository so that its commit is
 # known; the journal and the drift reports go to lab/logs. Exit codes of agnoknot are kept.
 # sudo make lab-deploy ARGS="--dry-run"; sudo make lab-drift; sudo make lab-journal ROLE=auditor ARGS=verify
-AGNOKNOT = docker exec $(APPROLE) $(SRC) -e AGNOKNOT_JOURNAL=/work/logs/journal.jsonl \
-	-e AGNOKNOT_REPORTS=/work/logs/reports -w /work/repo clab-agnoknot-agnoknot python -m agnoknot.cli
+SYSTEM = docker exec $(APPROLE) $(SRC) -e AGNOKNOT_JOURNAL=/work/logs/journal.jsonl \
+	-e AGNOKNOT_REPORTS=/work/logs/reports -w /work/repo clab-agnoknot-agnoknot
+CLI = python -m agnoknot.cli
 
-define agnoknot
+define system
 	@mkdir -p $(LOGS); log=$(LOGS)/$(1)-$(STAMP).log; \
-	$(AGNOKNOT) $(2) > $$log 2>&1 || status=$$?; cat $$log; \
+	$(SYSTEM) $(2) > $$log 2>&1 || status=$$?; cat $$log; \
 	chown -R $(LAB_OWNER): $$log $(LOGS)/journal.jsonl $(LOGS)/reports 2>/dev/null; exit $${status:-0}
 endef
 
 lab-deploy:
-	$(call agnoknot,deploy,deploy -m inventory $(ARGS))
+	$(call system,deploy,$(CLI) deploy -m inventory $(ARGS))
 
 lab-rollback:
-	$(call agnoknot,rollback,rollback -m inventory $(ARGS))
+	$(call system,rollback,$(CLI) rollback -m inventory $(ARGS))
 
 lab-drift:
-	$(call agnoknot,drift,drift -m inventory $(ARGS))
+	$(call system,drift,$(CLI) drift -m inventory $(ARGS))
 
 lab-report:
-	$(call agnoknot,report,report $(ARGS))
+	$(call system,report,$(CLI) report $(ARGS))
 
 lab-journal:
-	$(call agnoknot,journal,journal $(ARGS))
+	$(call system,journal,$(CLI) journal $(ARGS))
+
+# Regression on the running lab (tests marked lab): a full deployment, then no drift on any device.
+test-lab:
+	$(call system,test-lab,python -m pytest -p no:cacheprovider -m lab tests/test_stand.py $(ARGS))
 
 lab-scale-up: secrets-present lab-isolate
 	@if [ -z "$(FORCE)" ] && [ -n "$$(docker ps -q --filter label=containerlab=agnoknot)" ]; then \
