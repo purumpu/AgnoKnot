@@ -28,6 +28,9 @@ STAMP       = $(shell date +%Y%m%d-%H%M%S)
 # Role of the caller for commands that log in to Vault: engineer, scheduler or auditor.
 ROLE       ?= engineer
 APPROLE     = -e AGNOKNOT_APPROLE=/run/approle/$(ROLE)
+# Python in the system container imports agnoknot from the mounted repository, not from the image:
+# a change of the code needs no lab-build (only a change of dependencies or of the Dockerfile does).
+SRC         = -e PYTHONPATH=/work/repo/src -e PYTHONDONTWRITEBYTECODE=1
 
 # Secrets go to docker exec through the environment of the docker client only.
 define provision
@@ -38,7 +41,7 @@ define provision
 	$(if $(3),export VAULT_TOKEN="$$(python3 -c 'import json; import sys; print(json.load(open(sys.argv[1]))["root_token"])' $(LAB_SECRETS)/vault-init.json)";) \
 	log=$(LOGS)/provision-$(2)-$(STAMP).log; \
 	docker exec -e LAB_INIT_USER -e LAB_INIT_PASSWORD -e NETOPS_PASSWORD -e NETOPS_KEY -e NETOPS_PUBKEY \
-		$(if $(3),-e VAULT_TOKEN) $(1) python /opt/lab/provision.py /work/inventory $(if $(3),,--no-vault) \
+		$(if $(3),-e VAULT_TOKEN) $(SRC) $(1) python /opt/lab/provision.py /work/inventory $(if $(3),,--no-vault) \
 		2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
 endef
 
@@ -99,7 +102,7 @@ lab-check:
 	  if nft list table inet agnoknot_lab >/dev/null 2>&1; then echo "PASS nftables table inet agnoknot_lab is loaded"; \
 	  else echo "FAIL nftables table inet agnoknot_lab is not loaded: the lab is not isolated, run 'sudo make lab-up'"; \
 	    exit 1; fi; \
-	  docker exec clab-agnoknot-agnoknot python /opt/lab/check.py /work/inventory --vault 10.255.0.5 || rc=1; \
+	  docker exec $(SRC) clab-agnoknot-agnoknot python /opt/lab/check.py /work/inventory --vault 10.255.0.5 || rc=1; \
 	  docker exec clab-agnoknot-lan1 python3 /opt/lab/check.py --isolation-only --node lan1 --host 10.255.0.1 \
 		|| rc=1; \
 	  exit $${rc:-0}; \
@@ -110,7 +113,7 @@ lab-check:
 # in the system container, so no stale files are copied.
 lab-collect:
 	@mkdir -p $(LOGS)/running; log=$(LOGS)/collect-$(STAMP).log; dir=/tmp/running-$(STAMP); \
-	{ docker exec $(APPROLE) clab-agnoknot-agnoknot python /opt/lab/collect.py /work/inventory $$dir \
+	{ docker exec $(APPROLE) $(SRC) clab-agnoknot-agnoknot python /opt/lab/collect.py /work/inventory $$dir \
 		|| status=$$?; \
 	  docker cp clab-agnoknot-agnoknot:$$dir/. $(LOGS)/running/ || status=$${status:-1}; \
 	  exit $${status:-0}; \
@@ -120,14 +123,14 @@ lab-collect:
 # sudo make lab-show ARGS="--device core1 --command 'show file systems'"
 lab-show:
 	@mkdir -p $(LOGS); log=$(LOGS)/show-$(STAMP).log; \
-	docker exec $(APPROLE) clab-agnoknot-agnoknot python /opt/lab/collect.py /work/inventory $(ARGS) \
+	docker exec $(APPROLE) $(SRC) clab-agnoknot-agnoknot python /opt/lab/collect.py /work/inventory $(ARGS) \
 		2>&1 | tee $$log || status=$$?; chown $(LAB_OWNER): $$log; exit $${status:-0}
 
 # The system itself, as ROLE: the model is read from the mounted repository so that its commit is
 # known; the journal and the drift reports go to lab/logs. Exit codes of agnoknot are kept.
 # sudo make lab-deploy ARGS="--dry-run"; sudo make lab-drift; sudo make lab-journal ROLE=auditor ARGS=verify
-AGNOKNOT = docker exec $(APPROLE) -e AGNOKNOT_JOURNAL=/work/logs/journal.jsonl \
-	-e AGNOKNOT_REPORTS=/work/logs/reports -w /work/repo clab-agnoknot-agnoknot agnoknot
+AGNOKNOT = docker exec $(APPROLE) $(SRC) -e AGNOKNOT_JOURNAL=/work/logs/journal.jsonl \
+	-e AGNOKNOT_REPORTS=/work/logs/reports -w /work/repo clab-agnoknot-agnoknot python -m agnoknot.cli
 
 define agnoknot
 	@mkdir -p $(LOGS); log=$(LOGS)/$(1)-$(STAMP).log; \
