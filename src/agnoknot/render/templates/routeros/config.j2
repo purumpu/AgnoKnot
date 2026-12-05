@@ -4,7 +4,9 @@
 {% endif %}
 /system identity set name={{ hostname | ros_value }}
 {% if switching %}
-/interface bridge add name=bridge1 vlan-filtering=yes protocol-mode={{ stp_modes[stp.mode] }}
+{# Values equal to the RouterOS 7.24 defaults (protocol-mode=rstp) are not shown by export, so not rendered. #}
+/interface bridge add name=bridge1 vlan-filtering=yes
+{%- if stp.mode != "rstp" %} protocol-mode={{ stp_modes[stp.mode] }}{% endif %}
 {%- if stp.priority != 32768 %} priority={{ stp.priority | hex }}{% endif %}
 
 {% endif %}
@@ -65,12 +67,16 @@
 /ip dns set servers={{ services.dns | join(",") }}{{ vrf }}
 {% endif %}
 {% if services.ntp %}
-/system ntp client set enabled=yes servers={{ services.ntp | join(",") }}{{ vrf }}
+{# RouterOS 7.24 keeps NTP servers as separate objects. #}
+/system ntp client set enabled=yes{{ vrf }}
+{% for server in services.ntp %}
+/system ntp client servers add address={{ server }}
+{% endfor %}
 {% endif %}
 {% for server in services.syslog %}
 /system logging action add name=remote{{ loop.index }} target=remote remote={{ server }}{{ vrf }}
 /system logging add action=remote{{ loop.index }} topics=info
 {% endfor %}
 {% if services.banner %}
-/system note set note={{ services.banner | ros_value }} show-at-login=yes
+/system note set note={{ services.banner | ros_value }}
 {% endif %}

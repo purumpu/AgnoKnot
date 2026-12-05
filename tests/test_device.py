@@ -135,16 +135,16 @@ def test_routeros_removal_compares_lists_references_and_flags_as_text():
 def test_routeros_undo_resets_settings_to_the_values_read_before_the_change():
     text = running("dist1").replace("/ip dns set servers=10.255.0.10 vrf=mgmt\n", "")
     text = text.replace("ether2 ] comment=sw1", "ether2 ]").replace(
-        "/system ntp client set enabled=yes servers=10.255.0.10 vrf=mgmt\n", "")
+        "/system ntp client set enabled=yes vrf=mgmt\n", "")
     p = plan_of("dist1", text)
     assert verbose_commands(p) == ["/system ntp client export verbose terse", "/ip dns export verbose terse",
                                    "/interface ethernet export verbose terse"]
     complete_undo(p, [
         "/ip dns set allow-remote-requests=no cache-size=2048KiB servers=\"\" vrf=main",
         "/interface ethernet set [ find default-name=ether2 ] arp=enabled mtu=1500",
-        "/system ntp client set enabled=no mode=manycast servers=\"\" vrf=main",
+        "/system ntp client set enabled=no mode=unicast vrf=main",
     ])
-    assert p.undo[:3] == ['/system ntp client set enabled=no servers="" vrf=main', '/ip dns set servers="" vrf=main',
+    assert p.undo[:3] == ["/system ntp client set enabled=no vrf=main", '/ip dns set servers="" vrf=main',
                           '/interface ethernet set [ find default-name=ether2 ] comment=""']
     assert p.warnings == []
     complete_undo(p, [])

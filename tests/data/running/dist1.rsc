@@ -2,7 +2,7 @@
 # system id = example
 #
 /interface bridge
-add name=bridge1 protocol-mode=rstp vlan-filtering=yes
+add name=bridge1 vlan-filtering=yes
 /interface ethernet
 set [ find default-name=ether1 ] disable-running-check=no
 set [ find default-name=ether2 ] comment=sw1 disable-running-check=no
@@ -59,6 +59,8 @@ add name=remote1 remote=10.255.0.10 target=remote vrf=mgmt
 /system logging
 add action=remote1 topics=info
 /system note
-set note="Authorized access only" show-at-login=yes
+set note="Authorized access only"
 /system ntp client
-set enabled=yes servers=10.255.0.10 vrf=mgmt
+set enabled=yes vrf=mgmt
+/system ntp client servers
+add address=10.255.0.10

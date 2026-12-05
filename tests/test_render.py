@@ -1,13 +1,17 @@
 """Generation of configurations from the vendor-neutral model."""
 
 from ipaddress import IPv4Interface
+from pathlib import Path
 
 import pytest
 
-from agnoknot.model import parse_model
+from agnoknot.model import load_model, parse_model
 from agnoknot.render import RenderError, device_context, render_all, render_device
 from agnoknot.render.generate import hex_number, netmask, ros_value, vlan_list
 from helpers import device, interface, model_data, switch
+
+
+ROOT = Path(__file__).parent.parent
 
 
 def lines(text: str) -> list[str]:
@@ -98,7 +102,7 @@ def test_routeros_bridge(five_nodes_data):
     text = render_device(parse_model(five_nodes_data), "v4")
     assert lines(text) == [
         "/system identity set name=v4",
-        "/interface bridge add name=bridge1 vlan-filtering=yes protocol-mode=rstp priority=0x1000",
+        "/interface bridge add name=bridge1 vlan-filtering=yes priority=0x1000",
         "/interface ethernet set [ find default-name=ether2 ] disabled=yes",
         '/interface vlan add interface=bridge1 name=vlan10 vlan-id=10 comment="users gw"',
         "/interface bridge port add bridge=bridge1 interface=ether1 frame-types=admit-only-vlan-tagged",
@@ -107,8 +111,21 @@ def test_routeros_bridge(five_nodes_data):
         "frame-types=admit-only-untagged-and-priority-tagged",
         "/interface bridge vlan add bridge=bridge1 vlan-ids=10 tagged=bridge1,ether1,ether2 untagged=ether3",
         "/ip address add address=10.0.10.4/24 interface=vlan10",
-        "/system ntp client set enabled=yes servers=10.255.0.10",
+        "/system ntp client set enabled=yes",
+        "/system ntp client servers add address=10.255.0.10",
     ]
+
+
+def test_only_values_other_than_the_defaults_of_the_images_are_rendered(five_nodes_data):
+    """RouterOS export omits protocol-mode=rstp; IOS XE 26.2 runs only SSH version 2 and does not show it."""
+    device(five_nodes_data, "v4")["stp"]["mode"] = "mstp"
+    assert "/interface bridge add name=bridge1 vlan-filtering=yes protocol-mode=mstp" in lines(
+        render_device(parse_model(five_nodes_data), "v4"))
+    model = load_model(ROOT / "inventory")
+    assert model.services["ssh"]["version"] == 2 and "ip ssh version" not in render_device(model, "core1")
+    model.services["ssh"] = {"version": 1}
+    with pytest.raises(RenderError, match="SSH version 1 is not supported"):
+        render_device(model, "core1")
 
 
 def test_routeros_bonding():
@@ -177,7 +194,8 @@ def test_routeros_services_in_management_vrf(five_nodes_data):
         "/ip service set ssh vrf=mgmt",
         "/snmp set vrf=mgmt",
         "/ip dns set servers=10.255.0.10 vrf=mgmt",
-        "/system ntp client set enabled=yes servers=10.255.0.10 vrf=mgmt",
+        "/system ntp client set enabled=yes vrf=mgmt",
+        "/system ntp client servers add address=10.255.0.10",
         "/system logging action add name=remote1 target=remote remote=10.255.0.10 vrf=mgmt",
     ]:
         assert line in text
@@ -194,7 +212,7 @@ def test_routeros_router(five_nodes_data):
         "/ip dns set servers=10.255.0.10",
         "/system logging action add name=remote2 target=remote remote=10.255.0.20",
         "/system logging add action=remote2 topics=info",
-        '/system note set note="Authorized access only" show-at-login=yes',
+        '/system note set note="Authorized access only"',
     ]:
         assert line in lines(text)
 

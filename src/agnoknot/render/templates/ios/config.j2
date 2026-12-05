@@ -62,8 +62,10 @@ no ip http secure-server
 {% if services.ssh.timeout is defined %}
 ip ssh time-out {{ services.ssh.timeout }}
 {% endif %}
-{% if services.ssh.version is defined %}
-ip ssh version {{ services.ssh.version }}
+{# IOS XE 26.2 runs SSH version 2 only: "ip ssh version 2" is accepted but never shown in the
+   running configuration, so it is not rendered; any other version cannot be configured. #}
+{% if services.ssh.version is defined and services.ssh.version != 2 %}
+{{ fail(hostname ~ ": SSH version " ~ services.ssh.version ~ " is not supported on IOS XE") }}
 {% endif %}
 {% if services.users %}
 ip ssh pubkey-chain
