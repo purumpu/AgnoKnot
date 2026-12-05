@@ -4,6 +4,8 @@ A wave is applied in parallel under the revert timers of its devices. Only then 
 f = failed / devices with a non-empty command set; if f > threshold the whole wave is rolled back
 and later waves do not start, otherwise the failed devices are rolled back and the others confirmed.
 A device that cannot be reached after its change waits for its timer and is checked against the copy.
+A post-check that depends on a device not yet in its target state is skipped and made once more after
+the last wave; what that final check finds is only reported.
 """
 
 from __future__ import annotations
@@ -47,6 +49,8 @@ class DeviceRun:
     deadline: float | None = None  # when the revert timer of the device fires
     errors: list[str] = field(default_factory=list)
     status: str = NOT_STARTED
+    skipped: dict[str, str] = field(default_factory=dict)  # post-checks left for the final check
+    final: list[str] | None = None  # problems the final check found; None if it was not made
 
     @property
     def changed(self) -> bool:
@@ -55,7 +59,8 @@ class DeviceRun:
 
     def summary(self) -> dict:
         return {"status": self.status, "commands": len(self.plan.shown()) if self.plan else None,
-                "errors": self.errors, "warnings": self.plan.warnings if self.plan else []}
+                "errors": self.errors, "warnings": self.plan.warnings if self.plan else [],
+                "skipped": self.skipped, "final": self.final}
 
 
 @dataclass
@@ -91,12 +96,14 @@ def deploy(model: Model, names: list[str], creds: Credentials, size: int = 3, th
         if stopped:
             break
         started = clock()
+        ready = {n for n, r in runs.items() if r.status in (CONFIRMED, UNCHANGED)}
         stopped = _wave(model, [runs[n] for n in wave], creds, threshold, timeout, inject, dry_run, workers,
-                        result.durations)
+                        result.durations, ready)
         result.durations["waves"].append(round(clock() - started, 3))
-    states = {r.status for r in runs.values()}
     if dry_run:
         return result
+    _final(model, [r for r in runs.values() if r.status == CONFIRMED and r.skipped], creds, workers)
+    states = {r.status for r in runs.values()}
     if NEEDS_INTERVENTION in states:
         result.status = INTERVENTION
     elif stopped:
@@ -106,8 +113,40 @@ def deploy(model: Model, names: list[str], creds: Credentials, size: int = 3, th
     return result
 
 
-def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_run, workers, durations) -> bool:
-    """One wave; True if the threshold was exceeded and the deployment stops."""
+def _postcheck(model, name: str, creds, skip) -> list[str]:
+    """Post-check over a new session; links and routes need a moment, so it is repeated a few times."""
+    dev = model.devices[name]
+    for attempt in range(POSTCHECK_TRIES):
+        if attempt:
+            pause(POSTCHECK_DELAY)
+        with collect.connect(dev, creds) as conn:
+            outputs = [conn.send_command(c, read_timeout=collect.READ_TIMEOUT) for c in device.postcheck_commands(dev)]
+        problems = device.postcheck(model, dev, outputs, skip)
+        if not problems:
+            break
+    return problems
+
+
+def _final(model, runs: list[DeviceRun], creds, workers) -> None:
+    """After the last wave: the post-checks skipped earlier; their problems are warnings, nothing is rolled back."""
+    by_name = {r.name: r for r in runs}
+
+    def final(name):
+        run = by_name[name]
+        problems = _postcheck(model, name, creds, ())
+        run.final = [p for p in problems if any(p.startswith(s + " ") for s in run.skipped)]
+
+    for name, exc in _parallel(model, list(by_name), workers, final).items():
+        if exc is not None:
+            by_name[name].final = [f"final check: {type(exc).__name__}: {creds.redact(str(exc))}"]
+
+
+def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_run, workers, durations,
+          ready: set[str]) -> bool:
+    """One wave; True if the threshold was exceeded and the deployment stops.
+
+    ready: devices already in their target state; the devices of this wave join it once they are changed.
+    """
     def start(name):
         run, dev = by_name[name], model.devices[name]
         with collect.connect(dev, creds) as conn:
@@ -130,18 +169,9 @@ def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_r
                 run.errors += revert.apply(conn, run.plan, timeout)
 
     def check(name):
-        """Post-check over a new session; links and routes need a moment, so it is repeated a few times."""
-        run, dev = by_name[name], model.devices[name]
-        for attempt in range(POSTCHECK_TRIES):
-            if attempt:
-                pause(POSTCHECK_DELAY)
-            with collect.connect(dev, creds) as conn:
-                outputs = [conn.send_command(c, read_timeout=collect.READ_TIMEOUT)
-                           for c in device.postcheck_commands(dev)]
-            problems = device.postcheck(model, dev, outputs)
-            if not problems:
-                break
-        run.errors += problems
+        run = by_name[name]
+        run.skipped = device.waiting(model, model.devices[name], ready | in_target)
+        run.errors += _postcheck(model, name, creds, run.skipped)
         if name in inject:
             run.errors.append("injected fault")
 
@@ -154,6 +184,7 @@ def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_r
     if dry_run:
         return False
     applied = [r.name for r in wave if r.deadline is not None and not r.errors]
+    in_target = set(applied) | {r.name for r in wave if r.status == UNCHANGED}
     for name, exc in _parallel(model, applied, workers, check).items():
         if exc is not None:
             by_name[name].errors.append(f"post-check: {type(exc).__name__}: {creds.redact(str(exc))}")

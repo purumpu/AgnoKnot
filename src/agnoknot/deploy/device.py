@@ -204,21 +204,50 @@ def postcheck_commands(dev: Device) -> list[str]:
     return [interfaces, routes, *(ping.format(a) for a in dev.probes)]
 
 
-def postcheck(model: Model, dev: Device, outputs: list[str]) -> list[str]:
+def postcheck(model: Model, dev: Device, outputs: list[str], skip=()) -> list[str]:
     """Problems found in the outputs of postcheck_commands(); an empty list means the device passed.
 
     Interfaces of the model that are enabled must be up, its static routes installed, its probes answer.
+    Checks named in skip ('interface X', 'route P via N') are not made.
     """
     interfaces, routes, *pings = outputs
     problems = []
     up = _up_interfaces(dev.platform, interfaces)
-    problems += [f"interface {n} is not up" for n, i in dev.interfaces.items() if i.enabled and n not in up]
+    problems += [f"interface {n} is not up" for n, i in dev.interfaces.items()
+                 if i.enabled and n not in up and f"interface {n}" not in skip]
     table = routes.splitlines()
     for r in (r for r in model.static_routes if r.device == dev.name):
+        if f"route {r.prefix} via {r.next_hop}" in skip:
+            continue
         if not any(_route_line(dev.platform, line, r.prefix, str(r.next_hop)) for line in table):
             problems.append(f"route {r.prefix} via {r.next_hop} is not installed")
     problems += [f"probe {a} does not answer" for a, out in zip(dev.probes, pings) if not PING_OK.search(out)]
     return problems
+
+
+def waiting(model: Model, dev: Device, ready: set[str]) -> dict[str, str]:
+    """Checks that cannot pass yet, with the devices they wait for, given the devices already in their target state.
+
+    An interface waits for the device at the far end of its link (an SVI: for any device behind a port
+    of its VLAN), a static route for the owner of its next hop. Probes never wait.
+    """
+    far = {a.interface: b.device for l in model.links for a, b in ((l.a, l.b), (l.b, l.a)) if a.device == dev.name}
+    result = {}
+    for n, i in dev.interfaces.items():
+        if n in far:
+            peers = {far[n]}
+        elif i.mode == "svi":
+            peers = {far[p] for p, j in dev.interfaces.items() if p in far and i.vlan in j.allowed_vlans}
+        else:
+            peers = set()
+        if i.enabled and peers and not peers & ready:
+            result[f"interface {n}"] = ", ".join(sorted(peers))
+    owners = {str(i.ipv4.ip): d.name for d in model.devices.values() for i in d.interfaces.values() if i.ipv4}
+    for r in (r for r in model.static_routes if r.device == dev.name):
+        owner = owners.get(str(r.next_hop))
+        if owner and owner not in ready:
+            result[f"route {r.prefix} via {r.next_hop}"] = owner
+    return result
 
 
 def _up_interfaces(platform: str, text: str) -> set[str]:

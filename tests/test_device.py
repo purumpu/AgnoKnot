@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agnoknot.deploy.device import CHECKS, plan, postcheck, postcheck_commands
+from agnoknot.deploy.device import CHECKS, plan, postcheck, postcheck_commands, waiting
 from agnoknot.drift import report as r
 from agnoknot.model import load_model, parse_model
 from agnoknot.secrets import public_key_info
@@ -169,6 +169,16 @@ def test_routeros_postcheck_reads_flags_and_probes():
     inactive = routes.replace("As", "s")
     assert postcheck(MODEL, dev, [interfaces.replace("X", "R"), inactive, "sent=2 received=0 packet-loss=100%"]) == [
         "route 0.0.0.0/0 via 172.16.0.5 is not installed", "probe 10.0.50.10 does not answer"]
+
+
+def test_checks_wait_for_the_far_end_of_a_link_and_the_owner_of_the_next_hop():
+    srv1, dist1 = MODEL.devices["srv1"], MODEL.devices["dist1"]
+    assert waiting(MODEL, srv1, set()) == {"interface eth1": "dist1", "route 0.0.0.0/0 via 10.0.10.1": "core1"}
+    assert waiting(MODEL, srv1, {"dist1", "core1"}) == {}
+    assert waiting(MODEL, dist1, {"sw1"}) == {"interface ether3": "sw2", "interface ether4": "srv1"}
+    assert waiting(MODEL, dist1, set())["interface vlan20"] == "sw1, sw2"
+    assert postcheck(MODEL, srv1, ["", ""], skip={"interface eth1"}) == [
+        "route 0.0.0.0/0 via 10.0.10.1 is not installed"]
 
 
 def test_frr_postcheck_needs_selected_routes():

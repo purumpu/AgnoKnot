@@ -55,7 +55,7 @@ def fake(monkeypatch):
         monkeypatch.setattr("agnoknot.deploy.collect.ConnectHandler", net)
         return net
 
-    monkeypatch.setattr(device, "postcheck", lambda model, dev, outputs: [])
+    monkeypatch.setattr(device, "postcheck", lambda model, dev, outputs, skip=(): [])
     monkeypatch.setattr(revert, "upload", lambda conn, name, text: None)
     monkeypatch.setattr(waves, "sleep", lambda seconds: holder["net"].fire_timers())
     return make
@@ -125,13 +125,32 @@ def test_rejected_change_fails_the_device(fake):
 def test_post_check_is_repeated_before_the_device_fails(fake, monkeypatch):
     net = fake(changed={"core1", "core2"})
     answers = {"core1": [["interface Ethernet0/1 is not up"], []], "core2": [["route x is not installed"]] * 4}
-    monkeypatch.setattr(device, "postcheck", lambda model, dev, outputs: answers[dev.name].pop(0))
+    monkeypatch.setattr(device, "postcheck", lambda model, dev, outputs, skip=(): answers[dev.name].pop(0)
+                        if answers[dev.name] else [])
     pauses = []
     monkeypatch.setattr(waves, "pause", pauses.append)
     result = waves.deploy(MODEL, ["core1", "core2"], CREDS, threshold=1.0)
     assert result.devices["core1"].status == waves.CONFIRMED
     assert result.devices["core2"].status == waves.ROLLED_BACK
     assert result.devices["core2"].errors == ["route x is not installed"] and len(pauses) == 1 + 3
+
+
+def test_checks_waiting_for_later_waves_are_made_after_the_last_wave(fake, monkeypatch):
+    net = fake(changed={"srv1", "core1"})
+    calls = []
+
+    def check(model, dev, outputs, skip=()):
+        calls.append((dev.name, set(skip)))
+        return ["route 0.0.0.0/0 via 10.0.10.1 is not installed"] if dev.name == "srv1" and not skip else []
+
+    monkeypatch.setattr(device, "postcheck", check)
+    result = waves.deploy(MODEL, ["srv1", "core1"], CREDS, size=1)
+    srv1, core1 = result.devices["srv1"], result.devices["core1"]
+    assert calls[0] == ("srv1", {"interface eth1", "route 0.0.0.0/0 via 10.0.10.1"})
+    assert srv1.status == core1.status == waves.CONFIRMED and result.status == waves.DEPLOYED
+    assert srv1.final == ["route 0.0.0.0/0 via 10.0.10.1 is not installed"]
+    assert "route 10.0.10.0/24 via 10.0.0.1" not in core1.skipped and core1.final == []
+    assert srv1.summary()["skipped"] == {"interface eth1": "dist1", "route 0.0.0.0/0 via 10.0.10.1": "core1"}
 
 
 def test_failed_archive_or_backup_stops_the_device_before_any_change(fake, monkeypatch):
@@ -238,6 +257,17 @@ def test_deploy_command_records_waves_durations_and_base(lab):
     again = run("deploy")
     assert again.exit_code == 0 and records(tmp)[-1]["base"] == rec["commit"]
     assert vault.tokens == {} and CREDS.password not in dry.output + result.output
+
+
+def test_deploy_reports_skipped_checks_and_the_final_check(lab):
+    fake, run, tmp, vault = lab
+    fake(changed={"srv1"})
+    result = run("deploy", "-d", "srv1")
+    assert result.exit_code == 0
+    assert "    skipped: route 0.0.0.0/0 via 10.0.10.1 (waits for core1)" in result.output
+    assert "    final check: passed" in result.output
+    outcome = records(tmp)[-1]["outcome"]["srv1"]
+    assert outcome["final"] == [] and outcome["skipped"]["interface eth1"] == "dist1"
 
 
 @pytest.mark.parametrize("changed, args, code", [

@@ -315,6 +315,10 @@ def deploy_command(
                 typer.echo("\n".join(f"    {c}" for c in run.plan.shown()))
             for warning in run.plan.warnings if run.plan else []:
                 typer.echo(f"    warning: {warning}")
+            for subject, peers in run.skipped.items():
+                typer.echo(f"    skipped: {subject} (waits for {peers})")
+            if run.final is not None:
+                typer.echo("\n".join(f"    final check: {p}" for p in run.final) or "    final check: passed")
     typer.echo(f"Result: {result.status}")
     oplog.append(journal, {"operation": operation, "role": role, "result": result.status, "commit": commit,
                            "base": base, "devices": names, "waves": result.waves, "durations": result.durations,
