@@ -85,7 +85,8 @@ class FakeNetwork:
     """Fake: devices that keep a running configuration, take the target configuration under a revert
     timer, return to the copy on 'revert now' or when fire_timers() is called, and can fail connections.
 
-    texts and targets map device names to configurations; accounts to the RouterOS account outputs.
+    texts and targets map device names to configurations; accounts to the RouterOS account outputs,
+    verbose to the outputs of RouterOS 'export verbose' commands.
     fail maps a device to the numbers of its connections (1, 2, ...) that are refused; reject lists
     devices that refuse the change, reject_confirm those that refuse to confirm it; stuck lists devices
     whose timer does not restore the copy.
@@ -99,6 +100,7 @@ class FakeNetwork:
         self.names = {str(d.management.ipv4.ip): n for n, d in model.devices.items()}
         self.platform = {n: d.platform for n, d in model.devices.items()}
         self.texts, self.targets, self.accounts = dict(texts), targets, accounts or {}
+        self.verbose: dict[str, dict[str, str]] = {}  # device -> 'export verbose' command -> output
         self.before: dict[str, str] = {}
         self.pending: set[str] = set()
         self.fail: dict[str, set[int]] = {}
@@ -140,6 +142,8 @@ class FakeNetwork:
                 net.sent[name].append(command)
                 if command in ("show running-config", "/export terse", "vtysh -c 'show running-config'"):
                     return net.texts[name]
+                if command.endswith(" export verbose terse"):
+                    return net.verbose.get(name, {}).get(command, "")
                 if command in ("/user print terse", "/user ssh-keys print terse"):
                     return net.accounts.get(name, ["", ""])[command.startswith("/user ssh")]
                 if command.startswith(net.REVERT):

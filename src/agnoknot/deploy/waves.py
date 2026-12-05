@@ -154,6 +154,8 @@ def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_r
                        for c in [collect.RUNNING[dev.platform], *collect.ACCOUNTS.get(dev.platform, [])]]
             run.before = outputs[0]
             run.plan = device.plan(model, name, outputs[0], outputs[1:], creds)
+            device.complete_undo(run.plan, [conn.send_command(c, read_timeout=collect.READ_TIMEOUT)
+                                            for c in device.verbose_commands(run.plan)])
             if dry_run or run.plan.empty:
                 run.status = PLANNED_CHANGE if dry_run and not run.plan.empty else UNCHANGED
                 return

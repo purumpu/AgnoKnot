@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 from ipaddress import IPv4Network
 
 from agnoknot.drift.compare import compare_lines
-from agnoknot.drift.normalize import MASK, ROS_TOKEN, SEPARATOR, mask_secrets, normalize, routeros_accounts
+from agnoknot.drift.normalize import (MASK, ROS_SECTION, ROS_TOKEN, SEPARATOR, mask_secrets, normalize,
+                                      routeros_accounts)
 from agnoknot.drift.report import expected_accounts, reference
 from agnoknot.model import Device, Model
 from agnoknot.render.context import SECRET
@@ -24,6 +25,8 @@ class Plan:
     commands: the change itself, applied under the revert timer;
     accounts: removal of accounts outside the model, applied only after the change is confirmed;
     undo: RouterOS inverse script that brings the running configuration back;
+    current: RouterOS 'set' lines of the reference the undo resets to the values read before the change
+    (export omits defaults, export verbose shows them; see complete_undo);
     warnings: differences no command can undo.
     """
 
@@ -33,6 +36,7 @@ class Plan:
     commands: list[str] = field(default_factory=list)
     accounts: list[str] = field(default_factory=list)
     undo: list[str] = field(default_factory=list)
+    current: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -70,9 +74,9 @@ def plan(model: Model, name: str, running: str, accounts: list[str], creds: Cred
         # The inverse script swaps the roles of L+ and L-; accounts are not touched by the change itself.
         undo = Plan(name, dev.platform)
         _routeros(undo, [l for l in L_minus if not l.startswith("/user")],
-                  [l for l in L_plus if not l.startswith("/user")], users)
+                  [l for l in L_plus if not l.startswith("/user")], users, p.current)
         p.undo = undo.commands
-        p.warnings += [f"rollback: {w}" for w in undo.warnings]
+        p.warnings += [f"rollback: {mask_secrets(w, key_hash=False)}" for w in undo.warnings]
     else:
         # A section header repeated on the device is in L+ too, but the section must stay.
         L_plus = [l for l in L_plus if l not in intended]
@@ -152,8 +156,12 @@ def _ros_args(line: str) -> dict[str, str]:
     return dict(t.split("=", 1) for t in ROS_TOKEN.findall(line) if "=" in t and not t.startswith("["))
 
 
-def _routeros(p: Plan, L_plus: list[str], L_minus: list[str], users: set[str]) -> None:
-    """RouterOS: removals in reverse order of the export, then the reference lines in their order."""
+def _routeros(p: Plan, L_plus: list[str], L_minus: list[str], users: set[str], current: list[str] | None = None) -> None:
+    """RouterOS: removals in reverse order of the export, then the reference lines in their order.
+
+    A 'set' line whose values cannot be taken from L- warns, or with `current` given is collected there
+    to be undone with the values the device has now.
+    """
     replaced = {_ros_key(l): l for l in L_minus if " set " in l}
     for line in reversed(L_plus):
         match = re.match(r"(/.*?) (add|set)\b", line)
@@ -176,17 +184,43 @@ def _routeros(p: Plan, L_plus: list[str], L_minus: list[str], users: set[str]) -
             p.commands.append(f"{path} remove [find {args}]")
             continue
         counterpart = replaced.get(_ros_key(line))
-        if counterpart is None:
+        left = sorted(_ros_args(line).keys() - _ros_args(counterpart).keys()) if counterpart else []
+        if (counterpart is None or left) and current is not None:
+            current.append(line)
+        elif counterpart is None:
             p.warnings.append(f"cannot undo '{line}': the reference sets nothing for it")
-            continue
-        left = sorted(_ros_args(line).keys() - _ros_args(counterpart).keys())
-        if left:
+        elif left:
             p.warnings.append(f"'{line}': {', '.join(left)} keep their values")
     for line in L_minus:
         if line.startswith("/user"):
             p.warnings.append(f"account line '{line}' is managed by provisioning, not by deployment")
         else:
             p.commands.append(line)
+
+
+def verbose_commands(p: Plan) -> list[str]:
+    """RouterOS commands that show every value, defaults included, of the objects in p.current."""
+    return list(dict.fromkeys(f"{ROS_SECTION.match(l).group(1)} export verbose terse" for l in p.current))
+
+
+EMPTY = '""'
+
+
+def complete_undo(p: Plan, outputs: list[str]) -> None:
+    """Add to the inverse script a 'set' with the present values of every argument a line of p.current changes.
+
+    An argument export verbose does not show is empty on the device and is reset to "".
+    """
+    now = {_ros_key(l): l for out in outputs for l in normalize(out, "routeros", mask=False, ordered=True)}
+    resets = []
+    for line in p.current:
+        found = now.get(_ros_key(line))
+        if found is None:
+            p.warnings.append(f"rollback: cannot undo '{mask_secrets(line, key_hash=False)}': not in export verbose")
+            continue
+        values = _ros_args(found)
+        resets.append(" ".join([_ros_key(line), *(f"{k}={values.get(k, EMPTY)}" for k in _ros_args(line))]))
+    p.undo[:0] = resets
 
 
 # Post-check: commands per platform; the caller runs them over a new session, which itself proves

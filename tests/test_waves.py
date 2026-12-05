@@ -153,6 +153,20 @@ def test_checks_waiting_for_later_waves_are_made_after_the_last_wave(fake, monke
     assert srv1.summary()["skipped"] == {"interface eth1": "dist1", "route 0.0.0.0/0 via 10.0.10.1": "core1"}
 
 
+def test_routeros_undo_carries_the_values_read_before_the_change(fake, monkeypatch):
+    net = fake()
+    dns = next(l for l in target("br1").splitlines() if l.startswith("/ip dns set"))
+    net.texts["br1"] = net.texts["br1"].replace(dns + "\n", "")
+    net.verbose["br1"] = {"/ip dns export verbose terse": '/ip dns set cache-size=2048KiB servers="" vrf=main'}
+    uploads = {}
+    monkeypatch.setattr(revert, "upload", lambda conn, name, text: uploads.setdefault(name, text))
+    result = waves.deploy(MODEL, ["br1"], CREDS, inject={"br1"})
+    run = result.devices["br1"]
+    assert run.status == waves.ROLLED_BACK and run.plan.warnings == []
+    assert uploads[revert.UNDO].splitlines()[0].startswith("/ip dns set ")
+    assert 'servers=""' in uploads[revert.UNDO] and "cache-size" not in uploads[revert.UNDO]
+
+
 def test_failed_archive_or_backup_stops_the_device_before_any_change(fake, monkeypatch):
     net = fake(changed={"core1", "dist1"})
     net.texts["core1"] = net.texts["core1"].replace("archive\n path unix:agnoknot\n maximum 5\n", "")
