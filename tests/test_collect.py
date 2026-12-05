@@ -89,3 +89,5 @@ def test_given_command_replaces_the_running_configuration(model, creds):
     spy = SpyConnections({"show file systems": "unix: flash:"})
     [result] = fetch(model, ["sw1"], creds, command="show file systems", connect_handler=spy)
     assert result.text == "unix: flash:" and spy.sent == [("10.255.0.21", "show file systems")]
+    [empty] = fetch(model, ["br1"], creds, command="/system scheduler print terse", connect_handler=spy)
+    assert empty.ok and empty.text == ""

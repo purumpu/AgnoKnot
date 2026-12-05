@@ -62,6 +62,7 @@ def fetch(model: Model, devices: list[str], creds: Credentials, command: str | N
 
     With accounts=True the commands of ACCOUNTS follow in the same session.
     A failure on one device does not stop the others; error texts never contain the credentials.
+    An empty running configuration is an error, an empty output of a given command is not.
     """
     results = nornir(model, devices, workers).run(
         task=_fetch, creds=creds, command=command, accounts=accounts, connect_handler=connect_handler)
@@ -72,7 +73,7 @@ def fetch(model: Model, devices: list[str], creds: Credentials, command: str | N
             exc = multi[0].exception
             error = creds.redact(f"{type(exc).__name__}: {exc}") if exc else "failed"
             fetched.append(Fetched(name, host, error=error))
-        elif not multi[0].result[0].strip():
+        elif command is None and not multi[0].result[0].strip():  # a given command may print nothing
             fetched.append(Fetched(name, host, error="empty output"))
         else:
             fetched.append(Fetched(name, host, text=multi[0].result[0], accounts=multi[0].result[1:]))

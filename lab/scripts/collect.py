@@ -64,7 +64,8 @@ def main(argv: list[str]) -> int:
               f"SHA256 {key['sha256']}, hex {key['sha256_hex']}")
         for r in results:
             print(f"### {r.device} {r.host}: {args.command}")
-            print(creds.redact(mask(r.text, key_hash=False)).rstrip() if r.ok else f"FAIL {r.error}")
+            text = creds.redact(mask(r.text, key_hash=False)).rstrip()
+            print((text or "(empty)") if r.ok else f"FAIL {r.error}")
     else:
         out = Path(args.output)
         out.mkdir(parents=True, exist_ok=True)

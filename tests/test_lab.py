@@ -235,6 +235,16 @@ def test_show_runs_one_command_on_chosen_devices(monkeypatch, lab_vault, capsys)
     assert "$9$hash" not in out
 
 
+def test_show_prints_empty_output_as_empty(monkeypatch, lab_vault, capsys):
+    import agnoknot.deploy.collect as deploy_collect
+
+    monkeypatch.setattr(deploy_collect, "fetch", lambda model, devices, creds, command=None:
+                        [deploy_collect.Fetched(d, "h", text="") for d in devices])
+    args = [str(ROOT / "inventory"), "--device", "br1", "--command", "/system scheduler print terse"]
+    assert lab_script("collect").main(args) == 0
+    assert capsys.readouterr().out.endswith("### br1 h: /system scheduler print terse\n(empty)\n")
+
+
 def test_collect_stops_before_devices_without_vault(tmp_path, monkeypatch, lab_vault, capsys):
     import agnoknot.deploy.collect as deploy_collect
 
