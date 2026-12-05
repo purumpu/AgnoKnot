@@ -107,12 +107,29 @@ def test_routeros_removes_extra_objects_and_resets_settings():
     p = plan_of("dist1", text)
     assert "cannot undo '/ip route print'" in p.warnings
     p.warnings.remove("cannot undo '/ip route print'")
-    assert p.commands[:1] == ["/ip address remove [find address=10.9.9.1/24 interface=ether5]"]
+    assert p.commands[:1] == [
+        ":foreach i in=[/ip address find] do={:if (([:tostr [/ip address get $i address]]=\"10.9.9.1/24\") && "
+        "([:tostr [/ip address get $i interface]]=\"ether5\")) do={/ip address remove $i}}"]
     assert "/ip dns set servers=10.255.0.10 vrf=mgmt" in p.commands
     assert "/interface ethernet set [ find default-name=ether2 ] comment=sw1" in p.commands
     assert sorted(p.warnings) == [
         "'/ip dns set allow-remote-requests=yes servers=10.255.0.9 vrf=mgmt': allow-remote-requests keep their values",
         "cannot undo '/ip cloud set ddns-enabled=yes': the reference sets nothing for it"]
+
+
+def test_routeros_removal_compares_lists_references_and_flags_as_text():
+    """The inverse script removes the logging rule before its action, so no rule is left with a dangling action."""
+    p = plan_of("dist1", running("dist1").replace("/system logging action add", "#").replace("/system logging add", "#"))
+    rule, action = p.undo[-2:]
+    assert rule == (':foreach i in=[/system logging find] do={:if (([:tostr [/system logging get $i action]]="remote1")'
+                    ' && ([:tostr [/system logging get $i topics]]="info")) do={/system logging remove $i}}')
+    assert action.startswith(":foreach i in=[/system logging action find]")
+    extra = running("dist1") + '/system logging add action=echo topics=info,warning disabled=no prefix="a b"\n'
+    removal = plan_of("dist1", extra).commands[0]
+    assert '[:tostr [/system logging get $i topics]]="info,warning" || ' \
+           '[:tostr [/system logging get $i topics]]="info;warning"' in removal
+    assert '="no" || [:tostr [/system logging get $i disabled]]="false"' in removal
+    assert '[:tostr [/system logging get $i prefix]]="a b")' in removal
 
 
 def test_routeros_undo_resets_settings_to_the_values_read_before_the_change():

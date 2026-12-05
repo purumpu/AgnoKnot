@@ -107,11 +107,12 @@ def test_frr_rejected_command():
     assert revert.apply(conn, Plan("wan1", "linux", commands=["ip rout x"]), 60) == ["% Unknown command: ip rout x"]
 
 
-def test_restored_compares_with_the_copy():
+def test_difference_from_the_copy():
     before = r.reference(MODEL, "core1", CREDS.public_key)
     dev = MODEL.devices["core1"]
-    assert revert.restored(dev, before, before.replace("Building", "Building"))
-    assert not revert.restored(dev, before, before.replace(" description core2", " description other"))
+    assert revert.difference(dev, before, before) == []
+    assert revert.difference(dev, before, before.replace(" description core2", " description other")) == [
+        "+ interface Ethernet0/1 > description other", "- interface Ethernet0/1 > description core2"]
 
 
 def test_upload_writes_over_sftp(monkeypatch):

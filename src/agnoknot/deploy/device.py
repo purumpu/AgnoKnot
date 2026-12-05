@@ -156,6 +156,23 @@ def _ros_args(line: str) -> dict[str, str]:
     return dict(t.split("=", 1) for t in ROS_TOKEN.findall(line) if "=" in t and not t.startswith("["))
 
 
+BOOLEAN = {"yes": "true", "no": "false"}
+
+
+def _ros_remove(path: str, args: dict[str, str]) -> str:
+    """Remove the objects of path that have every value of args.
+
+    'find topics=info' does not match a list property, so each value is compared as text: a list
+    reads as 'a;b' where export shows 'a,b', a reference as the name of its object, a flag as true/false.
+    """
+    tests = []
+    for key, value in args.items():
+        text = value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value
+        forms = dict.fromkeys([text, text.replace(",", ";"), BOOLEAN.get(text, text)])
+        tests.append("(" + " || ".join(f'[:tostr [{path} get $i {key}]]="{f}"' for f in forms) + ")")
+    return f":foreach i in=[{path} find] do={{:if ({' && '.join(tests)}) do={{{path} remove $i}}}}"
+
+
 def _routeros(p: Plan, L_plus: list[str], L_minus: list[str], users: set[str], current: list[str] | None = None) -> None:
     """RouterOS: removals in reverse order of the export, then the reference lines in their order.
 
@@ -180,8 +197,7 @@ def _routeros(p: Plan, L_plus: list[str], L_minus: list[str], users: set[str], c
             p.warnings.append(f"account line '{line}' is managed by provisioning, not by deployment")
             continue
         if command == "add":
-            args = " ".join(f"{k}={v}" for k, v in _ros_args(line).items())
-            p.commands.append(f"{path} remove [find {args}]")
+            p.commands.append(_ros_remove(path, _ros_args(line)))
             continue
         counterpart = replaced.get(_ros_key(line))
         left = sorted(_ros_args(line).keys() - _ros_args(counterpart).keys()) if counterpart else []

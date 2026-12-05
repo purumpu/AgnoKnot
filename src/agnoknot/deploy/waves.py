@@ -203,6 +203,18 @@ def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_r
     return stop
 
 
+SHOWN_DIFFERENCES = 10
+
+
+def _judge(run: DeviceRun, dev, now: str) -> None:
+    """Rolled back if the device equals its copy; otherwise the differing lines go to the errors."""
+    diff = revert.difference(dev, run.before, now)
+    run.status = NEEDS_INTERVENTION if diff else ROLLED_BACK
+    if diff:
+        more = f"; and {len(diff) - SHOWN_DIFFERENCES} more" if len(diff) > SHOWN_DIFFERENCES else ""
+        run.errors.append("differs from the copy: " + "; ".join(diff[:SHOWN_DIFFERENCES]) + more)
+
+
 def _finish(model, to_revert: list[DeviceRun], to_confirm: list[DeviceRun], creds, workers) -> None:
     """Confirm or roll back each device; one that cannot be reached is left to its timer and checked after it."""
     reverting = {r.name for r in to_revert}
@@ -214,8 +226,8 @@ def _finish(model, to_revert: list[DeviceRun], to_confirm: list[DeviceRun], cred
             if name in reverting:
                 errors = revert.revert_now(conn, run.plan)
                 now = conn.send_command(collect.RUNNING[dev.platform], read_timeout=collect.READ_TIMEOUT)
-                run.status = ROLLED_BACK if revert.restored(dev, run.before, now) else NEEDS_INTERVENTION
                 run.errors += [f"rollback: {e}" for e in errors]
+                _judge(run, dev, now)
             else:
                 errors = revert.confirm(conn, run.plan)
                 if errors:
@@ -239,7 +251,7 @@ def _finish(model, to_revert: list[DeviceRun], to_confirm: list[DeviceRun], cred
         run.status = NEEDS_INTERVENTION
         with collect.connect(dev, creds) as conn:
             now = conn.send_command(collect.RUNNING[dev.platform], read_timeout=collect.READ_TIMEOUT)
-        run.status = ROLLED_BACK if revert.restored(dev, run.before, now) else NEEDS_INTERVENTION
+        _judge(run, dev, now)
 
     for name, exc in _parallel(model, [r.name for r in lost], workers, verify).items():
         if exc is not None:

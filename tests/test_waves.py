@@ -215,9 +215,13 @@ def test_device_not_restored_needs_intervention(fake, fail, stuck):
 
 def test_revert_that_does_not_restore_the_copy_needs_intervention(fake, monkeypatch):
     net = fake(changed={"core1"})
-    monkeypatch.setattr(revert, "restored", lambda dev, before, now: False)
+    lines = [f"+ logging host 10.9.9.{i}" for i in range(12)]
+    monkeypatch.setattr(revert, "difference", lambda dev, before, now: lines)
     result = waves.deploy(MODEL, ["core1"], CREDS, inject={"core1"})
-    assert result.devices["core1"].status == waves.NEEDS_INTERVENTION
+    run = result.devices["core1"]
+    assert run.status == waves.NEEDS_INTERVENTION
+    assert run.errors[-1].startswith("differs from the copy: + logging host 10.9.9.0; ")
+    assert run.errors[-1].endswith("+ logging host 10.9.9.9; and 2 more")
 
 
 def test_accounts_outside_the_model_are_removed_after_confirmation(fake):

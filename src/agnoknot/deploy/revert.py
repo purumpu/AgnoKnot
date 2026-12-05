@@ -134,7 +134,9 @@ def remove_accounts(conn, p: Plan) -> list[str]:
     return _errors("ios", out)
 
 
-def restored(dev: Device, before: str, now: str) -> bool:
-    """The running configuration equals the copy taken before the change."""
+def difference(dev: Device, before: str, now: str) -> list[str]:
+    """Masked lines by which the running configuration differs from the copy taken before the change:
+    '+' only on the device now, '-' only in the copy; empty when the device is restored."""
     mgmt = dev.management.interface if dev.management else None
-    return compare(now, before, dev.platform, dev.name, mgmt, key_hash=False).in_sync
+    result = compare(now, before, dev.platform, dev.name, mgmt, key_hash=False)
+    return [f"+ {l}" for l in result.L_plus] + [f"- {l}" for l in result.L_minus]
