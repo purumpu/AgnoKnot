@@ -66,7 +66,8 @@ DEFAULTS = {
         r"/interface list add comment=clab-mgmt name=clab-management",
         r"/interface list add comment=clab-mgmt exclude=clab-management include=static name=clab-discovery",
         r"/ip neighbor discovery-settings set discover-interface-list=clab-discovery",
-        # A disabled object of RouterOS itself, present after boot; export does not always show it.
+        # A disabled object RouterOS 7.24.5 has after boot and removes by itself a few minutes later;
+        # whether an export shows it depends only on when it is read.
         r"/system keymat-provider add disabled=yes key-size=0 name=default qkd-cache-size=0 "
         r"qkd-certificate=\*0 type=qkd",
     ],
