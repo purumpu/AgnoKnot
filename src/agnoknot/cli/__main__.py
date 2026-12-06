@@ -320,11 +320,15 @@ def deploy_command(
             if run.final is not None:
                 typer.echo("\n".join(f"    final check: {p}" for p in run.final) or "    final check: passed")
     typer.echo(f"Result: {result.status}")
+    if result.intervention:
+        typer.echo(f"needs intervention: {', '.join(result.intervention)}")
     oplog.append(journal, {"operation": operation, "role": role, "result": result.status, "commit": commit,
-                           "base": base, "devices": names, "waves": result.waves, "durations": result.durations,
+                           "base": base, "devices": names, "intervention": result.intervention,
+                           "waves": result.waves, "durations": result.durations,
                            "outcome": {n: r.summary() for n, r in result.devices.items()}})
-    raise typer.Exit({waves.INTERVENTION: INTERVENTION, waves.STOPPED: STOPPED,
-                      waves.PARTIAL: PARTIAL}.get(result.status, OK))
+    if result.intervention:
+        raise typer.Exit(INTERVENTION)
+    raise typer.Exit({waves.STOPPED: STOPPED, waves.PARTIAL: PARTIAL}.get(result.status, OK))
 
 
 @app.command("rollback")
@@ -351,7 +355,7 @@ def rollback_command(
     except Exception as exc:  # report and record any failure to reach or change the device
         errors = [f"{type(exc).__name__}: {creds.redact(str(exc))}"]
     oplog.append(journal, {"operation": "rollback", "role": role,
-                           "result": waves.INTERVENTION if errors else waves.ROLLED_BACK,
+                           "result": waves.NEEDS_INTERVENTION if errors else waves.ROLLED_BACK,
                            "devices": [device], "details": errors})
     for e in errors:
         typer.echo(f"{device}: {e}", err=True)

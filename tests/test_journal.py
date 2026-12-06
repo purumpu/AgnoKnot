@@ -64,7 +64,7 @@ def test_base_is_the_last_fully_deployed_commit(tmp_path):
     path = tmp_path / "journal.jsonl"
     assert journal.last_deployed_commit([]) is None
     journal.append(path, {"operation": "deploy", "result": "deployed", "commit": "a"})
-    for result in ("partially_deployed", "stopped", "needs_intervention", "rejected"):
+    for result in ("partially_deployed", "stopped", "rejected"):
         journal.append(path, {"operation": "deploy", "result": result, "commit": result})
     journal.append(path, {"operation": "dry-run", "result": "deployed", "commit": "d"})
     assert journal.last_deployed_commit(journal.read(path)) == "a"

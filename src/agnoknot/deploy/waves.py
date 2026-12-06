@@ -22,7 +22,8 @@ from agnoknot.secrets import Credentials
 
 ROLE_ORDER = ("server", "edge", "access", "wan", "distribution", "core")
 
-DEPLOYED, PARTIAL, STOPPED, INTERVENTION = "deployed", "partially_deployed", "stopped", "needs_intervention"
+# Status of the operation; a device that needs intervention is a mark of the device, not a status.
+DEPLOYED, PARTIAL, STOPPED = "deployed", "partially_deployed", "stopped"
 PLANNED = "planned"
 # States of a device.
 UNCHANGED, CONFIRMED, ROLLED_BACK, NEEDS_INTERVENTION = "unchanged", "confirmed", "rolled_back", "needs_intervention"
@@ -70,6 +71,11 @@ class Deployment:
     devices: dict[str, DeviceRun]
     durations: dict = field(default_factory=dict)
 
+    @property
+    def intervention(self) -> list[str]:
+        """Devices whose rollback did not restore the copy."""
+        return sorted(n for n, r in self.devices.items() if r.status == NEEDS_INTERVENTION)
+
 
 def _parallel(model: Model, names: list[str], workers: int, fn) -> dict[str, Exception | None]:
     """Run fn(name) on every device at once; the exception of each device, None on success."""
@@ -104,11 +110,9 @@ def deploy(model: Model, names: list[str], creds: Credentials, size: int = 3, th
         return result
     _final(model, [r for r in runs.values() if r.status == CONFIRMED and r.skipped], creds, workers)
     states = {r.status for r in runs.values()}
-    if NEEDS_INTERVENTION in states:
-        result.status = INTERVENTION
-    elif stopped:
+    if stopped:
         result.status = STOPPED
-    elif states & {ROLLED_BACK, UNREACHABLE, FAILED}:
+    elif states & {ROLLED_BACK, UNREACHABLE, FAILED, NEEDS_INTERVENTION}:
         result.status = PARTIAL
     return result
 

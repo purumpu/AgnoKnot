@@ -209,8 +209,9 @@ def test_device_not_restored_needs_intervention(fake, fail, stuck):
     net.fail["wan1"] = fail
     if stuck:
         net.stuck.add("wan1")
-    result = waves.deploy(MODEL, ["wan1"], CREDS)
-    assert result.devices["wan1"].status == waves.NEEDS_INTERVENTION and result.status == waves.INTERVENTION
+    result = waves.deploy(MODEL, ["wan1"], CREDS, threshold=1.0)
+    assert result.devices["wan1"].status == waves.NEEDS_INTERVENTION and result.status == waves.PARTIAL
+    assert result.intervention == ["wan1"]
 
 
 def test_revert_that_does_not_restore_the_copy_needs_intervention(fake, monkeypatch):
@@ -303,8 +304,10 @@ def test_deploy_needs_intervention_exits_7(lab):
     fake, run, tmp, vault = lab
     net = fake(changed={"wan1"})
     net.fail["wan1"] = {3, 4}
-    assert run("deploy", "-d", "wan1").exit_code == cli.INTERVENTION
-    assert records(tmp)[-1]["result"] == "needs_intervention"
+    result = run("deploy", "-d", "wan1")
+    assert result.exit_code == cli.INTERVENTION
+    assert "Result: partially_deployed\nneeds intervention: wan1\n" in result.output
+    assert records(tmp)[-1]["result"] == "partially_deployed" and records(tmp)[-1]["intervention"] == ["wan1"]
 
 
 def test_deploy_refuses_uncommitted_model_and_rejected_change(lab, monkeypatch):
