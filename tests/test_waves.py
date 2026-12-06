@@ -178,6 +178,15 @@ def test_failed_archive_or_backup_stops_the_device_before_any_change(fake, monke
     assert not any(c.startswith("/system note") for c in net.sent["dist1"])
 
 
+def test_export_with_the_prompt_inside_is_a_read_error_not_a_plan(fake):
+    net = fake(changed={"dist1"})
+    net.texts["dist1"] += "/system keymat-provider\n[netops@dist1] >\n"
+    result = waves.deploy(MODEL, ["dist1"], CREDS, dry_run=True)
+    run = result.devices["dist1"]
+    assert run.plan is None and run.status == waves.UNREACHABLE
+    assert run.errors == ["IncompleteOutput: '/export terse': the prompt of the device is inside the output"]
+
+
 def test_device_unreachable_before_the_change(fake):
     net = fake(changed={"core1"})
     net.fail["core2"] = {1}

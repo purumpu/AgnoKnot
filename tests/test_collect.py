@@ -5,7 +5,7 @@ from pathlib import Path
 import paramiko
 import pytest
 
-from agnoknot.deploy.collect import RUNNING, fetch
+from agnoknot.deploy.collect import RUNNING, fetch, read
 from agnoknot.deploy.inventory import nornir
 from agnoknot.model import load_model
 from doubles import SpyConnections, make_credentials
@@ -41,11 +41,13 @@ def test_device_without_management_is_rejected():
 
 
 def test_running_configuration_of_each_platform(model, creds):
-    spy = SpyConnections({c: f"output of {c}" for c in RUNNING.values()})
+    outputs = {c: f"output of {c}" for c in RUNNING.values()}
+    outputs["/export terse"] = "/system identity set name=dist1"
+    spy = SpyConnections(outputs)
     results = fetch(model, ["core1", "dist1", "srv1"], creds, connect_handler=spy)
     assert [(r.device, r.ok, r.text) for r in results] == [
         ("core1", True, "output of show running-config"),
-        ("dist1", True, "output of /export terse"),
+        ("dist1", True, "/system identity set name=dist1"),
         ("srv1", True, "output of vtysh -c 'show running-config'"),
     ]
     for params in spy.opened:
@@ -74,6 +76,31 @@ def test_one_failed_device_does_not_stop_the_others(model, creds):
     assert results["core1"].ok
     assert results["core2"].error == "TimeoutError: connection to 10.255.0.12 timed out"
     assert results["br1"].error == "empty output"
+
+
+@pytest.mark.parametrize("command, output, error", [
+    ("/export terse", "/system identity set name=br1\n/system keymat-provider\n[netops@br1] >",
+     "IncompleteOutput: '/export terse': the prompt of the device is inside the output"),
+    ("/export terse", "/system identity set name=br1\n/system keymat-provider",
+     "IncompleteOutput: '/export terse': line cut short: '/system keymat-provider'"),
+    ("/export terse", "/system identity set name=br1\n/snmp community authentication-password=x1",
+     "IncompleteOutput: '/export terse': line cut short: '/snmp community authentication-password=<masked>'"),
+    ("/system scheduler print terse", "[netops@br1] /system scheduler>",
+     "IncompleteOutput: '/system scheduler print terse': the prompt of the device is inside the output"),
+])
+def test_routeros_output_with_the_prompt_or_cut_short_is_a_read_error(model, creds, command, output, error):
+    """Such output never becomes a configuration: the device gets a read error instead."""
+    spy = SpyConnections({command: output})
+    [result] = fetch(model, ["br1"], creds, command=None if command == "/export terse" else command,
+                     connect_handler=spy)
+    assert result.error == error and result.text == ""
+
+
+def test_whole_routeros_export_is_read():
+    text = "# 2026-12-06 by RouterOS 7.24.5\n/interface ethernet set [ find default-name=ether2 ] comment=wan1\n"
+    conn = type("Conn", (), {"send_command": lambda self, c, read_timeout=None: text})()
+    assert read(conn, "routeros", "/system note export verbose terse") == text
+    assert read(conn, "ios", "show running-config") == text
 
 
 def test_error_text_never_carries_a_secret(model, creds):

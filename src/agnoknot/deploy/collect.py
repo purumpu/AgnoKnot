@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from netmiko import ConnectHandler
 from nornir.core.task import Result, Task
 
 from agnoknot.deploy.inventory import nornir
+from agnoknot.drift.normalize import mask_secrets
 from agnoknot.model.types import Device, Model
 from agnoknot.secrets import Credentials
 
@@ -15,6 +17,36 @@ RUNNING = {"ios": "show running-config", "routeros": "/export terse", "linux": "
 # Accounts that the running configuration does not show.
 ACCOUNTS = {"routeros": ["/user print terse", "/user ssh-keys print terse"]}
 READ_TIMEOUT = 120
+# A RouterOS prompt at the start of a line: [user@identity] > or [user@identity] /path>
+ROS_PROMPT = re.compile(r"^\[[^\]\s]+@[^\]\s]+\]\s*(/[^>]*)?>", re.M)
+
+
+class IncompleteOutput(Exception):
+    """The output of a read command carries the prompt of the device or a line cut short."""
+
+
+def _cut_line(text: str) -> str | None:
+    """First line of a terse RouterOS export that is not one whole command (a path with add or set)."""
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and (
+                not line.startswith("/") or not set(line.split()) & {"add", "set"}):
+            return line
+    return None
+
+
+def read(conn, platform: str, command: str) -> str:
+    """Output of a read command. RouterOS output with the prompt inside, or a terse export with a line
+    that is not a whole command, raises IncompleteOutput instead of reaching the comparison."""
+    text = conn.send_command(command, read_timeout=READ_TIMEOUT)
+    if platform != "routeros":
+        return text
+    if ROS_PROMPT.search(text):
+        raise IncompleteOutput(f"'{command}': the prompt of the device is inside the output")
+    cut = _cut_line(text) if command.endswith("export terse") else None
+    if cut is not None:
+        raise IncompleteOutput(f"'{command}': line cut short: '{mask_secrets(cut, key_hash=False)[:80]}'")
+    return text
 
 
 @dataclass
@@ -46,7 +78,7 @@ def connect(dev: Device, creds: Credentials, connect_handler=None):
 def run_commands(dev: Device, creds: Credentials, commands: list[str], connect_handler=None) -> list[str]:
     """Outputs of the commands, run one after another in one session."""
     with connect(dev, creds, connect_handler) as conn:
-        return [conn.send_command(c, read_timeout=READ_TIMEOUT) for c in commands]
+        return [read(conn, dev.platform, c) for c in commands]
 
 
 def _fetch(task: Task, creds: Credentials, command: str | None, accounts: bool, connect_handler) -> Result:

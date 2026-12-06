@@ -124,7 +124,7 @@ def _postcheck(model, name: str, creds, skip) -> list[str]:
         if attempt:
             pause(POSTCHECK_DELAY)
         with collect.connect(dev, creds) as conn:
-            outputs = [conn.send_command(c, read_timeout=collect.READ_TIMEOUT) for c in device.postcheck_commands(dev)]
+            outputs = [collect.read(conn, dev.platform, c) for c in device.postcheck_commands(dev)]
         problems = device.postcheck(model, dev, outputs, skip)
         if not problems:
             break
@@ -154,11 +154,11 @@ def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_r
     def start(name):
         run, dev = by_name[name], model.devices[name]
         with collect.connect(dev, creds) as conn:
-            outputs = [conn.send_command(c, read_timeout=collect.READ_TIMEOUT)
+            outputs = [collect.read(conn, dev.platform, c)
                        for c in [collect.RUNNING[dev.platform], *collect.ACCOUNTS.get(dev.platform, [])]]
             run.before = outputs[0]
             run.plan = device.plan(model, name, outputs[0], outputs[1:], creds)
-            device.complete_undo(run.plan, [conn.send_command(c, read_timeout=collect.READ_TIMEOUT)
+            device.complete_undo(run.plan, [collect.read(conn, dev.platform, c)
                                             for c in device.verbose_commands(run.plan)])
             if dry_run or run.plan.empty:
                 run.status = PLANNED_CHANGE if dry_run and not run.plan.empty else UNCHANGED
@@ -168,7 +168,7 @@ def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_r
                 run.status = FAILED
                 return
             if run.plan.prepare:  # the archive stays; a rollback returns to the state after it
-                run.before = conn.send_command(collect.RUNNING[dev.platform], read_timeout=collect.READ_TIMEOUT)
+                run.before = collect.read(conn, dev.platform, collect.RUNNING[dev.platform])
             run.deadline = clock() + revert.timer_seconds(dev.platform, timeout)
             run.errors += revert.protect(conn, run.plan, timeout)
             if not run.errors:  # never change a device without its timer
@@ -229,7 +229,7 @@ def _finish(model, to_revert: list[DeviceRun], to_confirm: list[DeviceRun], cred
         with collect.connect(dev, creds) as conn:
             if name in reverting:
                 errors = revert.revert_now(conn, run.plan)
-                now = conn.send_command(collect.RUNNING[dev.platform], read_timeout=collect.READ_TIMEOUT)
+                now = collect.read(conn, dev.platform, collect.RUNNING[dev.platform])
                 run.errors += [f"rollback: {e}" for e in errors]
                 _judge(run, dev, now)
             else:
@@ -254,7 +254,7 @@ def _finish(model, to_revert: list[DeviceRun], to_confirm: list[DeviceRun], cred
         run, dev = runs[name], model.devices[name]
         run.status = NEEDS_INTERVENTION
         with collect.connect(dev, creds) as conn:
-            now = conn.send_command(collect.RUNNING[dev.platform], read_timeout=collect.READ_TIMEOUT)
+            now = collect.read(conn, dev.platform, collect.RUNNING[dev.platform])
         _judge(run, dev, now)
 
     for name, exc in _parallel(model, [r.name for r in lost], workers, verify).items():
