@@ -113,6 +113,10 @@ def test_difference_from_the_copy():
     assert revert.difference(dev, before, before) == []
     assert revert.difference(dev, before, before.replace(" description core2", " description other")) == [
         "+ interface Ethernet0/1 > description other", "- interface Ethernet0/1 > description core2"]
+    keymat = ("/system keymat-provider add disabled=yes key-size=0 name=default qkd-cache-size=0 "
+              "qkd-certificate=*0 type=qkd\n")
+    br1 = r.reference(MODEL, "br1", CREDS.public_key)
+    assert revert.difference(MODEL.devices["br1"], br1, br1 + keymat) == []
 
 
 def test_upload_writes_over_sftp(monkeypatch):

@@ -181,6 +181,8 @@ def test_management_vrf_lines_are_dropped_only_for_that_vrf():
     ("ios", "interface Ethernet0/3 > no ip address"),
     ("routeros", "/interface list add comment=clab-mgmt name=clab-management"),
     ("routeros", "/ip neighbor discovery-settings set discover-interface-list=clab-discovery"),
+    ("routeros", "/system keymat-provider add disabled=yes key-size=0 name=default qkd-cache-size=0 "
+                 "qkd-certificate=*0 type=qkd"),
 ])
 def test_image_defaults_are_dropped(platform, line):
     """Defaults of the lab images and containerlab marks are not compared."""
@@ -192,6 +194,8 @@ def test_image_defaults_are_dropped(platform, line):
     ("ios", "ip http server"),
     ("ios", "line con 0 > password 7 0822455D0A16"),
     ("routeros", "/interface list add name=clab-management"),
+    ("routeros", "/system keymat-provider add disabled=no key-size=0 name=default qkd-cache-size=0 "
+                 "qkd-certificate=*0 type=qkd"),
 ])
 def test_changed_defaults_are_drift(platform, line):
     """A default line changed on the device is no longer a default and is compared."""

@@ -66,6 +66,9 @@ DEFAULTS = {
         r"/interface list add comment=clab-mgmt name=clab-management",
         r"/interface list add comment=clab-mgmt exclude=clab-management include=static name=clab-discovery",
         r"/ip neighbor discovery-settings set discover-interface-list=clab-discovery",
+        # Added by RouterOS itself, disabled; it may appear only after an export taken earlier.
+        r"/system keymat-provider add disabled=yes key-size=0 name=default qkd-cache-size=0 "
+        r"qkd-certificate=\*0 type=qkd",
     ],
     "linux": [],
 }
