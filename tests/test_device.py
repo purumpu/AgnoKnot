@@ -117,6 +117,17 @@ def test_routeros_removes_extra_objects_and_resets_settings():
         "cannot undo '/ip cloud set ddns-enabled=yes': the reference sets nothing for it"]
 
 
+def test_routeros_change_and_undo_leave_the_objects_of_the_image_alone():
+    """Lines dropped as defaults of the image are neither removed by the change nor by the inverse script."""
+    defaults = ("/system keymat-provider add disabled=yes key-size=0 name=default qkd-cache-size=0 "
+                "qkd-certificate=*0 type=qkd\n"
+                "/interface list add comment=clab-mgmt exclude=clab-management include=static name=clab-discovery\n")
+    text = "".join(l + "\n" for l in running("br1").splitlines() if not l.startswith("/system logging"))
+    p = plan_of("br1", text + defaults)
+    assert any(c.startswith("/system logging") for c in p.commands)
+    assert not [c for c in p.commands + p.undo if "keymat" in c or "clab-" in c]
+
+
 def test_routeros_removal_compares_lists_references_and_flags_as_text():
     """The inverse script removes the logging rule before its action, so no rule is left with a dangling action."""
     p = plan_of("dist1", running("dist1").replace("/system logging action add", "#").replace("/system logging add", "#"))
