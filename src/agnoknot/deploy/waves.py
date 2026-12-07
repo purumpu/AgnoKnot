@@ -1,6 +1,7 @@
 """Deployment in waves: order of the devices, the threshold of failures, confirmation or rollback.
 
-A wave is applied in parallel under the revert timers of its devices. Only then is it judged:
+A wave is applied in parallel under the revert timers of its devices, one connection per device of the wave:
+the pool of threads is as large as the wave. Only then is it judged:
 f = failed / devices with a non-empty command set; if f > threshold the whole wave is rolled back
 and later waves do not start, otherwise the failed devices are rolled back and the others confirmed.
 A device that cannot be reached after its change waits for its timer and is checked against the copy.
@@ -91,8 +92,7 @@ def _parallel(model: Model, names: list[str], workers: int, fn) -> dict[str, Exc
 
 
 def deploy(model: Model, names: list[str], creds: Credentials, size: int = 3, threshold: float = 0.34,
-           timeout: int = 300, inject: set[str] = frozenset(), dry_run: bool = False,
-           workers: int = 16) -> Deployment:
+           timeout: int = 300, inject: set[str] = frozenset(), dry_run: bool = False) -> Deployment:
     """Deploy the reference to the devices wave by wave; with dry_run only plan the commands."""
     runs = {n: DeviceRun(n, model.devices[n].platform) for n in names}
     waves = split(model, names, size)
@@ -103,12 +103,12 @@ def deploy(model: Model, names: list[str], creds: Credentials, size: int = 3, th
             break
         started = clock()
         ready = {n for n, r in runs.items() if r.status in (CONFIRMED, UNCHANGED)}
-        stopped = _wave(model, [runs[n] for n in wave], creds, threshold, timeout, inject, dry_run, workers,
+        stopped = _wave(model, [runs[n] for n in wave], creds, threshold, timeout, inject, dry_run, size,
                         result.durations, ready)
         result.durations["waves"].append(round(clock() - started, 3))
     if dry_run:
         return result
-    _final(model, [r for r in runs.values() if r.status == CONFIRMED and r.skipped], creds, workers)
+    _final(model, [r for r in runs.values() if r.status == CONFIRMED and r.skipped], creds, size)
     states = {r.status for r in runs.values()}
     if stopped:
         result.status = STOPPED

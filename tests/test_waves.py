@@ -67,6 +67,22 @@ def test_waves_follow_the_role_order():
     assert waves.split(MODEL, ["core1", "srv1"], 5) == [["srv1", "core1"]]
 
 
+@pytest.mark.parametrize("size", [1, 4, 9])
+def test_pool_of_threads_is_as_large_as_the_wave(fake, monkeypatch, size):
+    fake(changed=NAMES)
+    pools = []
+
+    def recording(model, devices, workers):
+        pools.append(workers)
+        return nornir(model, devices, workers)
+
+    nornir = waves.nornir
+    monkeypatch.setattr(waves, "nornir", recording)
+    result = waves.deploy(MODEL, NAMES, CREDS, size=size)
+    assert result.status == waves.DEPLOYED
+    assert pools and set(pools) == {size}
+
+
 def test_dry_run_changes_nothing(fake):
     net = fake(changed={"br1", "core1"})
     before = dict(net.texts)
