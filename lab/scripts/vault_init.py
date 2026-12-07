@@ -1,6 +1,7 @@
 """Initialize the lab Vault on its first start, unseal it and set up access; runs on the host.
 
-python3 lab/scripts/vault_init.py http://10.255.0.5:8200 LAB_SECRETS_DIR [OWNER]
+python3 lab/scripts/vault_init.py https://10.255.0.5:8200 LAB_SECRETS_DIR [OWNER]
+Only https: the certificate of Vault is verified by the lab CA LAB_SECRETS_DIR/tls/ca.crt.
 The unseal key and the root token are written to LAB_SECRETS_DIR/vault-init.json (mode 600)
 and are never printed. On later runs the saved file is used to unseal. The root token is used
 only here: it enables kv v2 and AppRole, writes the policies of lab/vault/policies and one AppRole
@@ -12,6 +13,7 @@ import json
 import os
 import pwd
 import shutil
+import ssl
 import sys
 import time
 import urllib.error
@@ -21,6 +23,8 @@ from pathlib import Path
 POLICIES = Path(__file__).resolve().parent.parent / "vault" / "policies"
 ROLES = ("engineer", "scheduler", "auditor")
 TOKEN_TTL = "15m"  # token_ttl and token_max_ttl of every AppRole
+CA = "tls/ca.crt"  # in LAB_SECRETS_DIR
+context: ssl.SSLContext | None = None
 
 
 def call(url: str, method: str = "GET", body: dict | None = None, token: str | None = None) -> tuple[int, dict]:
@@ -28,7 +32,7 @@ def call(url: str, method: str = "GET", body: dict | None = None, token: str | N
     headers = {"Content-Type": "application/json"} | ({"X-Vault-Token": token} if token else {})
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with urllib.request.urlopen(request, timeout=5, context=context) as response:
             return response.status, json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read() or b"{}")
@@ -99,6 +103,15 @@ def configure(addr: str, token: str, secrets: str, owner: str | None) -> list[st
 
 
 def main(addr: str, secrets: str, owner: str | None = None) -> int:
+    global context
+    if not addr.startswith("https://"):
+        print(f"Vault must be reached over https, not {addr}", file=sys.stderr)
+        return 1
+    try:
+        context = ssl.create_default_context(cafile=os.path.join(secrets, CA))
+    except OSError:
+        print(f"lab CA {os.path.join(secrets, CA)} is missing: run 'make lab-secrets'", file=sys.stderr)
+        return 1
     for _ in range(60):
         try:
             status = call(f"{addr}/v1/sys/seal-status")[1]

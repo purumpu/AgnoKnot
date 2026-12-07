@@ -1,6 +1,7 @@
 """Isolation and reachability check of the lab.
 
 In the system container:  python /opt/lab/check.py /work/inventory [--vault 10.255.0.5]
+--vault: TLS of Vault on port 8200, its certificate verified by the CA in VAULT_CACERT.
 In an unmanaged node:     python3 /opt/lab/check.py --isolation-only --node lan1 --host 10.255.0.1
 The second form checks only isolation: no model, no SSH, no Vault; --host is the address of the host
 on the management network. Prints one PASS/FAIL line per check; the exit code is 1 if any check fails.
@@ -9,7 +10,9 @@ on the management network. Prints one PASS/FAIL line per check; the exit code is
 from __future__ import annotations
 
 import argparse
+import os
 import socket
+import ssl
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +33,17 @@ def tcp_open(host: str, port: int, timeout: float = 3) -> bool:
             return True
     except OSError:
         return False
+
+
+def tls_verified(host: str, port: int, cafile: str, timeout: float = 3) -> str:
+    """Empty if the server presents a certificate of the CA for this address, else the reason."""
+    try:
+        context = ssl.create_default_context(cafile=cafile)
+        with socket.create_connection((host, port), timeout=timeout) as raw:
+            with context.wrap_socket(raw, server_hostname=host):
+                return ""
+    except (OSError, ssl.SSLError) as exc:
+        return f"{type(exc).__name__}: {exc}"
 
 
 def ssh_banner(host: str, timeout: float = 5) -> str:
@@ -83,7 +97,8 @@ def main(argv: list[str]) -> int:
 
         model = load_model(args.inventory)
         if args.vault:
-            results.append((tcp_open(args.vault, 8200), f"Vault {args.vault}:8200 is reachable"))
+            reason = tls_verified(args.vault, 8200, os.environ.get("VAULT_CACERT", ""))
+            results.append((not reason, f"Vault https://{args.vault}:8200, certificate of the lab CA {reason}".rstrip()))
         devices = sorted(model.devices.values(), key=lambda d: d.name)
         with ThreadPoolExecutor(max_workers=16) as pool:
             banners = pool.map(lambda d: ssh_banner(str(d.management.ipv4.ip)), devices)

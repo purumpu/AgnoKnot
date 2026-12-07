@@ -26,7 +26,7 @@ Makefile і в групах топології та перевизначають
 | робоча | 10.255.0.0/24 | fd00:255::/64 | br-agnoknot |
 | масштабу | 10.255.1.0/24 | fd00:255:1::/64 | br-agnoknot-sc |
 
-Vault — 10.255.0.5:8200, контейнер системи — 10.255.0.10. Інтерфейси керування
+Vault — https://10.255.0.5:8200 (TLS, сертифікат лабораторного CA), контейнер системи — 10.255.0.10. Інтерфейси керування
 (IOS Ethernet0/0, RouterOS ether1 у VRF mgmt, FRR eth0) не генеруються й не порівнюються.
 netem на обох WAN-лінках wan1 (eth1, eth2): `NETEM_DELAY`, `NETEM_JITTER`, `NETEM_LOSS`.
 
@@ -41,7 +41,12 @@ lan1 лише ізоляцію (інтернет, зовнішні імена, �
 
 Лише в `~/.agnoknot-lab` (каталог 700, файли 600), поза репозиторієм:
 `lab.env` (початковий вхід образів IOL і CHR), `netops_password`, `netops_key[.pub]`,
-`vault-init.json` (ключ розпечатування й кореневий токен), `vault-data/`, `approle/<роль>/`.
+`vault-init.json` (ключ розпечатування й кореневий токен), `vault-data/`, `approle/<роль>/`,
+`tls/` (самопідписаний CA стенда `ca.key`, `ca.crt` і сертифікат Vault `vault.key`, `vault.crt` для
+10.255.0.5 і 10.255.1.5; `make vault-data` передає ключ і сертифікат Vault користувачеві контейнера Vault).
+Vault приймає лише TLS. Клієнти звертаються за https і перевіряють сертифікат цим CA: контейнер системи
+отримує `ca.crt` у `VAULT_CACERT`, `vault_init.py` бере його з `tls/`. Адресу без https система відхиляє
+ще до входу, а `lab-check` перевіряє сертифікат Vault.
 `lab-up` створює на IOL і CHR користувача netops, FRR отримує його під час запуску з
 `netops_password` і `netops_key.pub`; облікові дані netops записуються у Vault
 (`secret/lab/devices`). Далі система працює лише під netops.

@@ -332,35 +332,149 @@ class FakeVault:
         return 204, {}
 
 
-def test_vault_is_initialized_once_and_unsealed(tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def lab_secrets(tmp_path_factory):
+    """Credentials of the lab made by lab/scripts/secrets.sh in a temporary directory."""
+    folder = tmp_path_factory.mktemp("secrets") / "lab"
+    folder.mkdir(mode=0o700)
+    (folder / "lab.env").write_text("LAB_INIT_USER=x\nLAB_INIT_PASSWORD=y\n")
+    subprocess.run(["bash", str(ROOT / "lab" / "scripts" / "secrets.sh"), str(folder)], check=True,
+                   capture_output=True)
+    return folder
+
+
+@pytest.fixture
+def ca(tmp_path, lab_secrets):
+    """The lab CA in tmp_path, where vault_init looks for it."""
+    (tmp_path / "tls").mkdir()
+    (tmp_path / "tls" / "ca.crt").write_bytes((lab_secrets / "tls" / "ca.crt").read_bytes())
+
+
+def test_secrets_script_makes_the_lab_ca_and_the_vault_certificate(lab_secrets):
+    tls = lab_secrets / "tls"
+    subprocess.run(["openssl", "verify", "-CAfile", tls / "ca.crt", tls / "vault.crt"], check=True, capture_output=True)
+    names = subprocess.run(["openssl", "x509", "-in", tls / "vault.crt", "-noout", "-ext", "subjectAltName"],
+                           check=True, capture_output=True, text=True).stdout
+    assert "IP Address:10.255.0.5" in names and "IP Address:10.255.1.5" in names
+    assert {f.name: stat.S_IMODE(f.stat().st_mode) for f in tls.iterdir()} == dict.fromkeys(
+        ["ca.key", "ca.crt", "vault.key", "vault.crt"], 0o600)
+    before = (tls / "vault.crt").read_bytes()
+    subprocess.run(["bash", str(ROOT / "lab" / "scripts" / "secrets.sh"), str(lab_secrets)], check=True,
+                   capture_output=True)
+    assert (tls / "vault.crt").read_bytes() == before
+
+
+def test_vault_is_reached_only_over_tls():
+    """The listener has a certificate; every client uses https and the lab CA."""
+    config = (ROOT / "lab" / "vault" / "config.hcl").read_text()
+    assert "tls_disable" not in config and 'tls_cert_file = "/vault/tls/vault.crt"' in config
+    nodes = yaml.safe_load((ROOT / "lab" / "agnoknot.clab.yml").read_text())["topology"]["nodes"]
+    assert "${LAB_SECRETS}/tls/vault.key:/vault/tls/vault.key:ro" in nodes["vault"]["binds"]
+    system = nodes["agnoknot"]
+    assert system["env"]["VAULT_ADDR"] == "https://10.255.0.5:8200"
+    assert f"${{LAB_SECRETS}}/tls/ca.crt:{system['env']['VAULT_CACERT']}:ro" in system["binds"]
+    assert "VAULT_ADDR := https://" in (ROOT / "Makefile").read_text()
+    assert "http://" not in config + (ROOT / "lab" / "scripts" / "collect.py").read_text()
+
+
+def tls_server(cert: Path, key: Path) -> int:
+    """A one-connection TLS server on 127.0.0.1; returns its port."""
+    import socket
+    import ssl
+    import threading
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        with listener:
+            conn, _ = listener.accept()
+            try:
+                with context.wrap_socket(conn, server_side=True):
+                    pass
+            except (OSError, ssl.SSLError):
+                pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    return listener.getsockname()[1]
+
+
+def test_lab_check_verifies_the_certificate_of_vault(lab_secrets, tmp_path):
+    """Passes only for a certificate of the lab CA that names the address."""
+    check, tls = lab_script("check"), lab_secrets / "tls"
+    key = tmp_path / "local.key"
+    subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", key],
+                   check=True, capture_output=True)
+    request = subprocess.run(["openssl", "req", "-new", "-key", key, "-subj", "/CN=local"], check=True,
+                             capture_output=True).stdout
+    (tmp_path / "ext").write_text("subjectAltName=IP:127.0.0.1\n")
+    subprocess.run(["openssl", "x509", "-req", "-CA", tls / "ca.crt", "-CAkey", tls / "ca.key", "-set_serial", "7",
+                    "-extfile", tmp_path / "ext", "-out", tmp_path / "local.crt"], input=request, check=True,
+                   capture_output=True)
+    assert check.tls_verified("127.0.0.1", tls_server(tmp_path / "local.crt", key), str(tls / "ca.crt")) == ""
+    mismatch = check.tls_verified("127.0.0.1", tls_server(tls / "vault.crt", tls / "vault.key"), str(tls / "ca.crt"))
+    assert "match" in mismatch
+    other = tmp_path / "other.crt"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=other",
+                    "-keyout", tmp_path / "other.key", "-out", other], check=True, capture_output=True)
+    assert "certificate verify failed" in check.tls_verified(
+        "127.0.0.1", tls_server(tmp_path / "local.crt", key), str(other))
+
+
+def test_vault_init_refuses_plain_http_and_a_missing_ca(tmp_path, monkeypatch, capsys):
+    vault_init = lab_script("vault_init")
+    monkeypatch.setattr(vault_init, "call", FakeVault(initialized=False))
+    assert vault_init.main("http://vault", str(tmp_path)) == 1
+    assert vault_init.main("https://vault", str(tmp_path)) == 1
+    assert "over https" in capsys.readouterr().err
+
+
+def test_vault_init_verifies_vault_by_the_lab_ca(tmp_path, ca, monkeypatch):
+    vault_init = lab_script("vault_init")
+    seen = []
+
+    def urlopen(request, timeout, context):
+        seen.append(context)
+        raise OSError("no Vault here")
+
+    monkeypatch.setattr(vault_init.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(vault_init.time, "sleep", lambda s: None)
+    assert vault_init.main("https://vault", str(tmp_path)) == 1
+    context = seen[0]
+    assert context.verify_mode == vault_init.ssl.CERT_REQUIRED and context.check_hostname
+    assert [c["subject"] for c in context.get_ca_certs()] == [((("commonName", "AgnoKnot lab CA"),),)]
+
+
+def test_vault_is_initialized_once_and_unsealed(tmp_path, ca, monkeypatch):
     """The first run saves the init response (mode 600) and unseals with keys_base64."""
     vault_init = lab_script("vault_init")
     fake = FakeVault(initialized=False)
     monkeypatch.setattr(vault_init, "call", fake)
     owner = pwd.getpwuid(os.getuid()).pw_name
-    assert vault_init.main("http://vault", str(tmp_path), owner) == 0
+    assert vault_init.main("https://vault", str(tmp_path), owner) == 0
     saved = tmp_path / "vault-init.json"
     assert json.loads(saved.read_text())["root_token"] == "t-placeholder"
     assert stat.S_IMODE(saved.stat().st_mode) == 0o600
     assert "sys/init" in fake.calls and not fake.sealed
 
 
-def test_vault_rerun_uses_saved_keys(tmp_path, monkeypatch):
+def test_vault_rerun_uses_saved_keys(tmp_path, ca, monkeypatch):
     """An initialized Vault is not initialized again; the saved key unseals it."""
     vault_init = lab_script("vault_init")
     (tmp_path / "vault-init.json").write_text(json.dumps({"keys_base64": ["k-b64"], "root_token": "t-placeholder"}))
     fake = FakeVault(initialized=True)
     monkeypatch.setattr(vault_init, "call", fake)
-    assert vault_init.main("http://vault", str(tmp_path)) == 0
+    assert vault_init.main("https://vault", str(tmp_path)) == 0
     assert "sys/init" not in fake.calls and not fake.sealed
 
 
-def test_vault_access_is_set_up_with_approle(tmp_path, monkeypatch):
+def test_vault_access_is_set_up_with_approle(tmp_path, ca, monkeypatch):
     """kv v2, AppRole, the policy files and one role per actor; IDs saved with mode 600, tokens live 15 min."""
     vault_init = lab_script("vault_init")
     fake = FakeVault(initialized=False)
     monkeypatch.setattr(vault_init, "call", fake)
-    assert vault_init.main("http://vault", str(tmp_path)) == 0
+    assert vault_init.main("https://vault", str(tmp_path)) == 0
     assert fake.mounts["secret/"] == {"type": "kv", "options": {"version": "2"}}
     assert fake.auth["approle/"] == {"type": "approle"}
     assert set(fake.policies) == {"agnoknot-engineer", "agnoknot-scheduler", "agnoknot-auditor"}
@@ -375,34 +489,34 @@ def test_vault_access_is_set_up_with_approle(tmp_path, monkeypatch):
     assert (tmp_path / "approle" / "auditor" / "role_id").read_text() == "rid-auditor"
 
 
-def test_vault_setup_keeps_a_valid_secret_id(tmp_path, monkeypatch):
+def test_vault_setup_keeps_a_valid_secret_id(tmp_path, ca, monkeypatch):
     """A second run reuses a valid secret_id and replaces one that Vault no longer knows."""
     vault_init = lab_script("vault_init")
     fake = FakeVault(initialized=False)
     monkeypatch.setattr(vault_init, "call", fake)
-    vault_init.main("http://vault", str(tmp_path))
+    vault_init.main("https://vault", str(tmp_path))
     engineer, auditor = (tmp_path / "approle" / r / "secret_id" for r in ("engineer", "auditor"))
     kept = engineer.read_text()
     auditor.write_text("unknown")
-    assert vault_init.main("http://vault", str(tmp_path)) == 0
+    assert vault_init.main("https://vault", str(tmp_path)) == 0
     assert engineer.read_text() == kept and auditor.read_text() not in ("unknown", kept)
 
 
-def test_vault_setup_reports_refused_calls(tmp_path, monkeypatch):
+def test_vault_setup_reports_refused_calls(tmp_path, ca, monkeypatch):
     vault_init = lab_script("vault_init")
     (tmp_path / "vault-init.json").write_text(json.dumps({"keys_base64": ["k-b64"], "root_token": "other"}))
     monkeypatch.setattr(vault_init, "call", FakeVault(initialized=True))
-    assert vault_init.main("http://vault", str(tmp_path)) == 1
+    assert vault_init.main("https://vault", str(tmp_path)) == 1
 
 
-def test_vault_without_saved_keys_is_an_error(tmp_path, monkeypatch):
+def test_vault_without_saved_keys_is_an_error(tmp_path, ca, monkeypatch):
     """An initialized Vault without vault-init.json, or the reverse, stops with an error."""
     vault_init = lab_script("vault_init")
     monkeypatch.setattr(vault_init, "call", FakeVault(initialized=True))
-    assert vault_init.main("http://vault", str(tmp_path)) == 1
+    assert vault_init.main("https://vault", str(tmp_path)) == 1
     (tmp_path / "vault-init.json").write_text("{}")
     monkeypatch.setattr(vault_init, "call", FakeVault(initialized=False))
-    assert vault_init.main("http://vault", str(tmp_path)) == 1
+    assert vault_init.main("https://vault", str(tmp_path)) == 1
 
 
 def test_scale_files_are_generated():

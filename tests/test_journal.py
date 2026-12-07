@@ -89,7 +89,7 @@ def run(*args):
 
 
 def opts(vault, tmp_path, role):
-    return ["--vault", "http://vault", "--approle", vault.write_approle(tmp_path / "approle", role),
+    return ["--vault", "https://vault", "--approle", vault.write_approle(tmp_path / "approle", role),
             "--journal", tmp_path / "journal.jsonl"]
 
 

@@ -22,7 +22,7 @@ SHELL       := /bin/bash
 TOPO       := lab/agnoknot.clab.yml
 SCALE_TOPO := lab/agnoknot-scale.clab.yml
 LOGS       := lab/logs
-VAULT_ADDR := http://10.255.0.5:8200
+VAULT_ADDR := https://10.255.0.5:8200
 VAULT_UID  ?= 100
 STAMP       = $(shell date +%Y%m%d-%H%M%S)
 # Role of the caller for commands that log in to Vault: engineer, scheduler or auditor.
@@ -53,7 +53,7 @@ lab-secrets:
 	lab/scripts/secrets.sh $(LAB_SECRETS)
 
 secrets-present:
-	@for f in lab.env netops_password netops_key netops_key.pub; do \
+	@for f in lab.env netops_password netops_key netops_key.pub tls/ca.crt tls/vault.crt tls/vault.key; do \
 		test -s $(LAB_SECRETS)/$$f || { echo "missing $(LAB_SECRETS)/$$f: run 'make lab-secrets' first"; exit 1; }; \
 	done
 
@@ -68,12 +68,15 @@ lab-isolate:
 lab-unisolate:
 	nft delete table inet agnoknot_lab || true
 
-# The Vault container runs as uid VAULT_UID and must own its storage directory.
+# The Vault container runs as uid VAULT_UID and must own its storage directory and its TLS key.
 # approle/ exists before deploy, because the system container mounts it; vault_init fills it.
 vault-data:
 	mkdir -p $(LAB_SECRETS)/vault-data $(LAB_SECRETS)/approle
 	chown -R $(VAULT_UID):$$(id -g $(LAB_OWNER)) $(LAB_SECRETS)/vault-data
 	chmod 770 $(LAB_SECRETS)/vault-data
+	chown $(VAULT_UID) $(LAB_SECRETS)/tls/vault.key $(LAB_SECRETS)/tls/vault.crt
+	chmod 400 $(LAB_SECRETS)/tls/vault.key
+	chmod 444 $(LAB_SECRETS)/tls/vault.crt
 	chown $(LAB_OWNER): $(LAB_SECRETS)/approle
 	chmod 700 $(LAB_SECRETS)/approle
 

@@ -14,7 +14,7 @@ import os
 import sys
 from pathlib import Path
 
-DEFAULT_VAULT = "http://10.255.0.5:8200"
+DEFAULT_VAULT = "https://10.255.0.5:8200"
 DEFAULT_APPROLE = "/run/approle/engineer"
 
 

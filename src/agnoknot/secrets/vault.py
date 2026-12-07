@@ -27,8 +27,13 @@ def _guard(what: str, action):
 
 
 def login(addr: str, approle_dir: str | Path, make_client=None) -> hvac.Client:
-    """Log in with role_id and secret_id from approle_dir; the token lives only in the client."""
+    """Log in with role_id and secret_id from approle_dir; the token lives only in the client.
+
+    Only https is accepted; the certificate is verified by the CA in VAULT_CACERT or the system store.
+    """
     make_client = make_client or CLIENT
+    if not addr.startswith("https://"):
+        raise VaultUnavailable(f"Vault must be reached over https, not {addr}")
     folder = Path(approle_dir)
     try:
         role_id = (folder / "role_id").read_text().strip()

@@ -221,7 +221,7 @@ def lab(monkeypatch, tmp_path):
         return spy
 
     def run(role, *args):
-        opts = ["--vault", "http://vault", "--approle", vault.write_approle(tmp_path / "approle", role),
+        opts = ["--vault", "https://vault", "--approle", vault.write_approle(tmp_path / "approle", role),
                 "--journal", tmp_path / "journal.jsonl"]
         if args[0] != "journal":
             opts += ["--reports", tmp_path / "reports"]

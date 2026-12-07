@@ -276,7 +276,7 @@ def lab(fake, monkeypatch, tmp_path):
     git(tmp_path, "commit", "-q", "-m", "Add model")
 
     def run(*args, role="engineer"):
-        opts = ["-m", tmp_path / "inventory", "--vault", "http://vault",
+        opts = ["-m", tmp_path / "inventory", "--vault", "https://vault",
                 "--approle", vault.write_approle(tmp_path / "approle", role), "--journal", tmp_path / "journal.jsonl"]
         return runner.invoke(cli.app, [str(a) for a in (*args, *opts)])
 

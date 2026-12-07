@@ -61,6 +61,8 @@ topology:
       binds:
         - vault/config.hcl:/vault/config/config.hcl:ro
         - ${LAB_SECRETS}/vault-data:/vault/file
+        - ${LAB_SECRETS}/tls/vault.crt:/vault/tls/vault.crt:ro
+        - ${LAB_SECRETS}/tls/vault.key:/vault/tls/vault.key:ro
 
     # Stub of the branch LAN behind br1 ether3: not a managed device and not part of the model.
     # The FRR image is already on the host; FRR is not started, the node only holds an address.
@@ -80,9 +82,11 @@ topology:
       group: system
       mgmt-ipv4: 10.255.0.10
       env:
-        VAULT_ADDR: http://10.255.0.5:8200
-      # AppRole IDs of every role (read only), the repository with its Git history, the logs.
+        VAULT_ADDR: https://10.255.0.5:8200
+        VAULT_CACERT: /run/vault/ca.crt
+      # AppRole IDs of every role (read only), the lab CA, the repository with its Git history, the logs.
       binds:
+        - ${LAB_SECRETS}/tls/ca.crt:/run/vault/ca.crt:ro
         - ../inventory:/work/inventory:ro
         - scripts:/opt/lab:ro
         - ${LAB_SECRETS}/approle:/run/approle:ro

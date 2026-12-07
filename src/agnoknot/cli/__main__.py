@@ -46,7 +46,7 @@ JournalPath = Annotated[Path, typer.Option("--journal", envvar="AGNOKNOT_JOURNAL
 ReportsDir = Annotated[Path, typer.Option("--reports", envvar="AGNOKNOT_REPORTS", help="Directory of drift reports.")]
 Json = Annotated[bool, typer.Option("--json", help="Print JSON.")]
 
-DEFAULT_VAULT = "http://10.255.0.5:8200"
+DEFAULT_VAULT = "https://10.255.0.5:8200"
 DEFAULT_APPROLE = Path("/run/approle/engineer")
 DEFAULT_JOURNAL = Path("lab/logs/journal.jsonl")
 DEFAULT_REPORTS = Path("lab/logs/reports")
