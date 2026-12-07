@@ -68,11 +68,11 @@ def classify(result: Comparison, platform: str, unused: set[str] = frozenset()) 
     """Class of every line of L+ and L-; a line no rule names is significant.
 
     An unused port brought up is critical; on RouterOS a line that sets only comment=, or differs from
-    its counterpart only in comment=, is minor.
+    its counterpart only in comment=, is minor. A platform without rules of its own has only the rule of ports.
     """
     opened = enabled_unused(result, platform, unused)
-    critical = [re.compile(p) for p in CRITICAL_LINES[platform]]
-    minor = [re.compile(p) for p in MINOR_LINES[platform]]
+    critical = [re.compile(p) for p in CRITICAL_LINES.get(platform, [])]
+    minor = [re.compile(p) for p in MINOR_LINES.get(platform, [])]
     plain = {"+": {ROS_COMMENT.sub("", l) for l in result.L_minus},
              "-": {ROS_COMMENT.sub("", l) for l in result.L_plus}}
 

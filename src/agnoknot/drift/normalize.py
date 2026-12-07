@@ -76,6 +76,7 @@ DEFAULTS = {
 # RouterOS arguments that only repeat a default of the CHR image.
 ROS_DEFAULT_ARGS = {"disable-running-check=no"}
 SORTED = {"ios": False, "routeros": True, "linux": True}
+# A platform without rules of its own: nothing is dropped as volatile or default, lines are sorted.
 
 SECRET_WORDS = re.compile(r"\b(secret|password|community|key-string)(\s+[0-9])?\s+\S+")
 KEY_HASH = re.compile(r"\b(key-hash\s+\S+)\s+\S+")
@@ -111,10 +112,11 @@ def normalize(text: str, platform: str, management_interface: str | None = None,
     With key_hash=False public key fingerprints are compared: the intended text must then carry the
     expected value instead of the placeholder. mask=False keeps secrets (only for building commands,
     never for output); ordered=True keeps the order of the text on every platform.
+    A platform absent from the tables gets only the general steps: sections, secrets, management, sorting.
     """
-    volatile = [re.compile(p) for p in VOLATILE[platform]]
-    implicit = [re.compile(p) for p in IMPLICIT[platform]]
-    defaults = [re.compile(p) for p in DEFAULTS[platform]]
+    volatile = [re.compile(p) for p in VOLATILE.get(platform, [])]
+    implicit = [re.compile(p) for p in IMPLICIT.get(platform, [])]
+    defaults = [re.compile(p) for p in DEFAULTS.get(platform, [])]
     if platform == "routeros":
         lines = _routeros_lines(text, volatile)
     else:
@@ -125,7 +127,7 @@ def normalize(text: str, platform: str, management_interface: str | None = None,
         vrf = management_vrf(lines, platform, management_interface)
         lines = [l for l in lines if not _is_management(l, platform, management_interface, vrf)]
     lines = [l for l in lines if not any(p.fullmatch(l) for p in defaults)]
-    return sorted(lines) if SORTED[platform] and not ordered else lines
+    return sorted(lines) if SORTED.get(platform, True) and not ordered else lines
 
 
 def routeros_accounts(users: str, keys: str) -> list[str]:

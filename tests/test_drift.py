@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from agnoknot.drift import compare, management_vrf, mask_secrets, normalize, section
+from agnoknot.drift.normalize import MASK
 
 RUNNING = Path(__file__).parent / "data" / "running"
 GOLDEN = Path(__file__).parent / "golden"
@@ -122,6 +123,20 @@ def test_ios_order_is_kept_and_others_sorted():
         "ip route 2.")
     assert normalize("/ip route add gateway=1.1.1.1 dst-address=2.0.0.0/8\n/ip dns set servers=1.1.1.1\n",
                      "routeros") == ["/ip dns set servers=1.1.1.1", "/ip route add dst-address=2.0.0.0/8 gateway=1.1.1.1"]
+
+
+def test_platform_without_own_rules_gets_general_normalization():
+    """Sections, secrets, the management interface and sorting; no line is dropped as volatile or default."""
+    text = ("set system host-name r1\ninterface eth1\n description core\ninterface eth0\n address 10.255.0.9/24\n"
+            "!\nset system login user netops authentication plaintext-password s3cr3t\n")
+    assert normalize(text, "newos", "eth0") == [
+        "!",
+        "interface eth1",
+        "interface eth1 > description core",
+        "set system host-name r1",
+        f"set system login user netops authentication plaintext-password {MASK}",
+    ]
+    assert compare(text, text.replace("core", "dist"), "newos", "r1", "eth0").delta > 0
 
 
 @pytest.mark.parametrize("line, name", [

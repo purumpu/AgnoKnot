@@ -312,3 +312,12 @@ def test_auditor_reads_reports_without_devices(lab):
     assert f"report={report_id}" in run("auditor", "journal", "show").output
     (tmp / "reports" / "20000101-000000.json").write_text("not json")
     assert run("auditor", "report", "list").exit_code == cli.USAGE
+
+
+def test_platform_without_own_rules_has_only_the_rule_of_ports():
+    shut = "interface eth7 > shutdown"
+    found = classify(compare_lines(["set system login user x", "interface eth1 > description y"], [shut]),
+                     "newos", {"eth7"})
+    assert {(f.line, f.level) for f in found} == {("set system login user x", SIGNIFICANT),
+                                                  ("interface eth1 > description y", SIGNIFICANT),
+                                                  (shut, CRITICAL)}
