@@ -76,7 +76,6 @@ def test_directory_rejects_repeated_section(tmp_path, five_nodes_data):
         (lambda d: d["devices"][0]["management"].update(ipv4="10.255.0.11"), "does not match"),
         (lambda d: d["devices"][0]["management"].pop("netmiko"), "'netmiko' is a required property"),
         (lambda d: d["devices"][0]["management"].update(netmiko="linux"), "'cisco_ios' was expected"),
-        (lambda d: device(d, "v5")["management"].update(napalm="ios"), "should not be valid"),
         (lambda d: d["devices"][0]["stp"].update(priority=1000), "multiple of 4096"),
         (lambda d: d["vlans"][0].update(id=5000), "5000 is greater than"),
         (lambda d: d["links"][0].update(a="v1"), "does not match"),
@@ -162,11 +161,10 @@ def test_duplicate_management_address(five_nodes_data):
 
 
 def test_management_block_loaded(five_nodes_path):
-    """Management interface, address and connection drivers are part of the model."""
+    """Management interface, address and Netmiko device type are part of the model."""
     m = load_model(five_nodes_path)
     assert m.devices["v3"].management == Management("ether5", IPv4Interface("10.255.0.13/24"),
-                                                    "mikrotik_routeros", "ros")
-    assert m.devices["v5"].management.napalm is None
+                                                    "mikrotik_routeros")
 
 
 def test_device_ports_come_from_its_profile(five_nodes_data):

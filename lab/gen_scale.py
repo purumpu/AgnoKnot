@@ -75,7 +75,7 @@ def model_files() -> dict[str, str]:
     lines = [head + "devices:"]
     for name, interfaces in devices.items():
         if name in CORES:
-            platform, role, mgmt = "ios", "core", "{interface: Ethernet0/0, ipv4: %s/24, netmiko: cisco_ios, napalm: ios, vrf: clab-mgmt}"
+            platform, role, mgmt = "ios", "core", "{interface: Ethernet0/0, ipv4: %s/24, netmiko: cisco_ios, vrf: clab-mgmt}"
             extra = ["    profile: iol-l3"]
         else:
             platform, role, mgmt = "linux", "edge", "{interface: eth0, ipv4: %s/24, netmiko: linux}"

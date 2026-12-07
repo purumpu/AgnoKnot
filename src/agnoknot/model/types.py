@@ -71,7 +71,6 @@ class Management:
     interface: str
     ipv4: IPv4Interface
     netmiko: str
-    napalm: str | None = None
     vrf: str | None = None
 
 

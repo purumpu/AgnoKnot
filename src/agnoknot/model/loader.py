@@ -142,7 +142,6 @@ def _management(d: dict[str, Any], parse) -> Management | None:
         interface=m["interface"],
         ipv4=parse(IPv4Interface, m["ipv4"], f"{d['name']}:management"),
         netmiko=m["netmiko"],
-        napalm=m.get("napalm"),
         vrf=m.get("vrf"),
     )
 

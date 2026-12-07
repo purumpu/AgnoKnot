@@ -145,7 +145,6 @@
         "interface": {"$ref": "#/$defs/ifname"},
         "ipv4": {"$ref": "#/$defs/ipv4_cidr"},
         "netmiko": {"enum": ["cisco_ios", "mikrotik_routeros", "linux"]},
-        "napalm": {"enum": ["ios", "ros"]},
         "vrf": {"$ref": "#/$defs/name"}
       }
     },
@@ -165,17 +164,17 @@
         {
           "if": {"properties": {"platform": {"const": "ios"}}},
           "then": {"properties": {"management": {"properties": {
-            "netmiko": {"const": "cisco_ios"}, "napalm": {"const": "ios"}}}}}
+            "netmiko": {"const": "cisco_ios"}}}}}
         },
         {
           "if": {"properties": {"platform": {"const": "routeros"}}},
           "then": {"properties": {"management": {"properties": {
-            "netmiko": {"const": "mikrotik_routeros"}, "napalm": {"const": "ros"}}}}}
+            "netmiko": {"const": "mikrotik_routeros"}}}}}
         },
         {
           "if": {"properties": {"platform": {"const": "linux"}}},
-          "then": {"properties": {"management": {
-            "properties": {"netmiko": {"const": "linux"}}, "not": {"required": ["napalm"]}}}}
+          "then": {"properties": {"management": {"properties": {
+            "netmiko": {"const": "linux"}}}}}
         }
       ],
       "properties": {
