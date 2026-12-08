@@ -85,7 +85,10 @@ def plan(model: Model, name: str, running: str, accounts: list[str], creds: Cred
     return p
 
 
-def _negation(last: str) -> str | None:
+def _negation(last: str, platform: str) -> str | None:
+    """Command that removes a line; FRR takes 'no description' only without the text."""
+    if platform == "linux" and last.startswith("description "):
+        return "no description"
     if last.startswith("no "):
         return last[3:]
     if last.startswith("banner "):
@@ -129,7 +132,7 @@ def _nested(p: Plan, L_plus: list[str], L_minus: list[str], users: set[str], chi
             removed.append(line)
             groups.setdefault((), []).append(("no " if VIRTUAL.match(last) else "default ") + last)
             continue
-        negation = _negation(last)
+        negation = _negation(last, p.platform)
         if negation is None:
             p.warnings.append(f"cannot undo '{line}': its secret is unknown")
             continue

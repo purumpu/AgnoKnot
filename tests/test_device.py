@@ -171,7 +171,24 @@ def test_routeros_accounts_are_left_to_provisioning():
 def test_frr_keeps_interfaces_and_removes_their_lines():
     p = plan_of("wan1", running("wan1") + "interface eth3\n description temp\nexit\nip route 10.9.0.0/16 172.16.0.1\n"
                                           "interface eth1\n description vpn1\nexit\n")
-    assert p.commands == ["no ip route 10.9.0.0/16 172.16.0.1", "interface eth3", "no description temp", "exit"]
+    assert p.commands == ["no ip route 10.9.0.0/16 172.16.0.1", "interface eth3", "no description", "exit"]
+
+
+def test_frr_lines_of_the_template_are_removed_in_the_forms_vtysh_takes():
+    """description without its text; address, route, shutdown and hostname by 'no' and the whole line."""
+    text = running("srv1").replace("hostname srv1", "hostname old").replace(
+        "interface eth1\n ip address 10.0.10.10/24\n",
+        "interface eth1\n description dist1 rev B\n ip address 10.0.10.10/24\n ip address 10.0.11.10/24\n shutdown\n")
+    p = plan_of("srv1", text + "ip route 10.99.0.0/16 10.0.10.1\n")
+    assert p.commands == ["no hostname old", "no ip route 10.99.0.0/16 10.0.10.1", "hostname srv1",
+                          "interface eth1", "no description", "no ip address 10.0.11.10/24", "no shutdown", "exit"]
+    changed = plan_of("vpn1", running("vpn1").replace("description core2", "description core2 rev B"))
+    assert changed.commands == ["interface eth1", "no description", "description core2", "exit"]
+
+
+def test_ios_removes_a_description_with_its_text():
+    p = plan_of("core1", running("core1").replace(" description core2\n", " description core2 rev B\n"))
+    assert p.commands == ["interface Ethernet0/1", "no description core2 rev B", "description core2", "exit"]
 
 
 # Post-check over the outputs of postcheck_commands().
