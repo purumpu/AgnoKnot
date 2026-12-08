@@ -100,6 +100,35 @@ def test_verify_base_against_older_commit(repo):
     assert "1 attribute changes" in result.output
 
 
+def commit_with_extra_management_field(repo: Path) -> str:
+    """A commit whose model has a management field the current schema does not know; HEAD drops it again."""
+    edit_devices(repo, lambda d: d["core1"]["management"].update(driver="old"))
+    git(repo, "commit", "-q", "-am", "Model of an older version")
+    old = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    edit_devices(repo, lambda d: d["core1"]["management"].pop("driver"))
+    git(repo, "commit", "-q", "-am", "Current model")
+    return old
+
+
+@pytest.mark.parametrize("break_c1", [False, True])
+def test_verify_against_a_base_the_schema_rejects_checks_the_whole_model(repo, break_c1):
+    old = commit_with_extra_management_field(repo)
+    if break_c1:
+        edit_devices(repo, lambda d: d["dist1"]["interfaces"][2].update(enabled=False))
+    result = run("verify", "-m", repo / "inventory", "--base", old)
+    assert result.exit_code == (1 if break_c1 else 0), result.output
+    assert f"schema: Model at {old[:7]} does not match the current schema; the change is checked in full" in result.output
+    assert "the whole working model is checked" in result.output
+    assert ("C1:" in result.output) == break_c1
+
+
+def test_working_copy_is_still_checked_strictly_against_such_a_base(repo):
+    old = commit_with_extra_management_field(repo)
+    edit_devices(repo, lambda d: d["sw1"]["management"].update(driver="old"))
+    result = run("verify", "-m", repo / "inventory", "--base", old)
+    assert result.exit_code == 1 and "Cannot read the model" in result.output
+
+
 def test_verify_unknown_base(repo):
     """An unknown commit is reported, not treated as an empty model."""
     result = run("verify", "-m", repo / "inventory", "--base", "no-such-ref")

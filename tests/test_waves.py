@@ -355,6 +355,24 @@ def test_token_lives_until_the_last_wave_and_credentials_are_dropped(lab, monkey
     assert seen["creds"]() is None
 
 
+def test_deploy_from_a_base_the_schema_rejects_checks_the_whole_model(lab):
+    """The last deployed commit has a model of an older version: the change is checked in full, not refused."""
+    fake, run, tmp, vault = lab
+    net = fake(changed={"core1"})
+    devices = tmp / "inventory" / "devices.yaml"
+    text = devices.read_text()
+    devices.write_text(text.replace("netmiko: cisco_ios,", "netmiko: cisco_ios, driver: old,", 1))
+    git(tmp, "commit", "-q", "-am", "Model of an older version")
+    old = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp, capture_output=True, text=True).stdout.strip()
+    devices.write_text(text)
+    git(tmp, "commit", "-q", "-am", "Current model")
+    journal.append(tmp / "journal.jsonl", {"operation": "deploy", "result": "deployed", "commit": old})
+    result = run("deploy")
+    assert result.exit_code == 0, result.output
+    assert f"warning: Model at {old[:7]} does not match the current schema; the change is checked in full" in result.output
+    assert records(tmp)[-1]["base"] == old and net.texts["core1"] == target("core1")
+
+
 def test_deploy_reports_skipped_checks_and_the_final_check(lab):
     fake, run, tmp, vault = lab
     fake(changed={"srv1"})

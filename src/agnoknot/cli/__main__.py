@@ -8,6 +8,7 @@ does not allow; every such command leaves a record in the operation journal.
 from __future__ import annotations
 
 import json as _json
+import re
 import time
 from pathlib import Path
 from typing import Annotated, Optional
@@ -25,6 +26,7 @@ from agnoknot.model import (ModelError, head_commit, load_model, parse_model, re
 from agnoknot.render import RenderError, render_device
 from agnoknot.secrets import VaultUnavailable, login, read_credentials, revoke, role_of
 from agnoknot.verify import DeltaError, diff, load_delta, preflight
+from agnoknot.verify.report import TopologyWarning
 
 # Exit codes shared by the commands; drift has its own range 10-13.
 OK, REJECTED, USAGE, VAULT, DENIED = 0, 1, 2, 3, 4
@@ -118,22 +120,26 @@ def verify(
     """
     try:
         if change is not None:
-            current, delta = load_model(model, check_addresses=False), load_delta(change)
+            current, delta, warning = load_model(model, check_addresses=False), load_delta(change), None
         else:
-            old, new = read_yaml_at(model, base), read_yaml(model)
-            current, delta = parse_model(old, check_addresses=False), diff(old, new)
+            current, delta, warning = against_base(model, base)
     except ModelError as exc:
         raise fail(f"Cannot read the model:\n{exc}")
     except (DeltaError, OSError) as exc:
         raise fail(f"Cannot read the change: {exc}")
 
     report = preflight(current, delta, full=full)
+    if warning:
+        report.warnings.append(warning)
     if json:
         typer.echo(report.to_json())
     else:
         source = change if change is not None else f"{base} -> working copy"
-        typer.echo(f"Change ({source}): {len(delta.E_plus)} links added, {len(delta.E_minus)} removed, "
-                   f"{len(delta.Phi)} attribute changes")
+        if delta is None:
+            typer.echo(f"Change ({source}): the whole working model is checked")
+        else:
+            typer.echo(f"Change ({source}): {len(delta.E_plus)} links added, {len(delta.E_minus)} removed, "
+                       f"{len(delta.Phi)} attribute changes")
         typer.echo(report.to_text())
     if not report.valid:
         raise typer.Exit(1)
@@ -252,13 +258,31 @@ def drift_command(
         creds = fetched = None
 
 
+def against_base(model: Path, base: str):
+    """Model at commit `base` and the change Delta from it to the working copy.
+
+    A base the current schema rejects (a model of an older version) does not block the change: the whole
+    working model is checked instead, strictly, and a warning says so. Delta is then None.
+    """
+    old, new = read_yaml_at(model, base), read_yaml(model)
+    try:
+        return parse_model(old, check_addresses=False), diff(old, new), None
+    except ModelError:
+        short = base[:7] if re.fullmatch(r"[0-9a-f]{40}", base) else base
+        return load_model(model), None, TopologyWarning(
+            "schema", f"Model at {short} does not match the current schema; the change is checked in full")
+
+
 def _preflight(model: Path, base: str | None):
     """Pre-flight check of the change since the last full deployment, or of the whole model without one."""
     try:
         if base is None:
             return preflight(load_model(model))
-        old, new = read_yaml_at(model, base), read_yaml(model)
-        return preflight(parse_model(old, check_addresses=False), diff(old, new))
+        current, delta, warning = against_base(model, base)
+        report = preflight(current, delta)
+        if warning:
+            report.warnings.append(warning)
+        return report
     except (ModelError, OSError) as exc:
         raise fail(f"Model is invalid:\n{exc}", USAGE)
 
@@ -308,6 +332,9 @@ def deploy_command(
                                    "base": base, "devices": names})
             typer.echo(report.to_text())
             raise typer.Exit(REJECTED)
+        for w in report.warnings:
+            if w.kind == "schema":
+                typer.echo(f"warning: {w.message}")
         creds = credentials(client, operation, role, journal)
         t0 = round(time.monotonic() - started, 3)
         error = None
