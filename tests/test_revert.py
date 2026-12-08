@@ -86,35 +86,48 @@ def test_routeros_error_is_reported():
         "expected end of command (line 1 column 13)"]
 
 
-def test_frr_copy_background_reload_and_confirmation():
+def test_frr_copy_background_reload_and_confirmation(monkeypatch):
+    monkeypatch.setattr(revert, "upload", lambda conn, name, text: None)
     spy, conn = session()
     p = Plan("wan1", "linux", commands=["ip route 10.9.0.0/16 172.16.0.1"])
     assert revert.protect(conn, p, 90) == [] and revert.apply(conn, p, 90) == []
     copy, timer, change = sent(spy)
     assert copy == "vtysh -c 'show running-config' > /home/netops/agnoknot-pre.conf"
-    assert "sleep 90; sudo /usr/lib/frr/frr-reload.py --reload /home/netops/agnoknot-pre.conf" in timer
+    assert ("sleep 90; sh /home/netops/agnoknot-undo.sh; "
+            "sudo /usr/lib/frr/frr-reload.py --reload /home/netops/agnoknot-pre.conf") in timer
     assert timer.startswith("nohup setsid sh -c ") and timer.endswith("echo $! > /home/netops/agnoknot-timer.pid")
     assert change == "vtysh -c 'configure terminal' -c 'ip route 10.9.0.0/16 172.16.0.1' -c end"
     revert.confirm(conn, p)
     revert.revert_now(conn, p)
     assert sent(spy)[3:] == ["kill $(cat /home/netops/agnoknot-timer.pid)", "vtysh -c 'write memory'",
-                             "kill $(cat /home/netops/agnoknot-timer.pid)",
+                             "kill $(cat /home/netops/agnoknot-timer.pid)", "sh /home/netops/agnoknot-undo.sh",
                              "sudo /usr/lib/frr/frr-reload.py --reload /home/netops/agnoknot-pre.conf"]
 
 
-def test_frr_removes_the_added_lines_before_reloading_the_copy():
-    """Both the timer on the device and an immediate rollback run each negation alone, then the reload."""
+@pytest.mark.parametrize("count", [0, 1, 40])
+def test_frr_timer_command_does_not_grow_with_the_change(monkeypatch, count):
+    """The negations go to a script beside the copy; the command that starts the timer stays short."""
+    uploads = {}
+    monkeypatch.setattr(revert, "upload", lambda conn, name, text: uploads.update({name: text}))
     spy, conn = session()
-    p = Plan("srv1", "linux", commands=["interface eth1", "description dist1 rev B", "exit"],
-             undo=["interface eth1 > no description", "no ip route 10.99.0.0/16 10.0.10.1"])
-    negations = ["vtysh -c 'configure terminal' -c 'interface eth1' -c 'no description' -c end",
-                 "vtysh -c 'configure terminal' -c 'no ip route 10.99.0.0/16 10.0.10.1' -c end"]
-    reload = "sudo /usr/lib/frr/frr-reload.py --reload /home/netops/agnoknot-pre.conf"
-    revert.protect(conn, p, 90)
+    undo = [f"interface eth{i} > no description" for i in range(count)]
+    revert.protect(conn, Plan("vpn1", "linux", undo=undo), 300)
     timer = sent(spy)[1]
-    assert "sleep 90; " + "; ".join(negations).replace("'", "'\"'\"'") + "; " + reload in timer
-    revert.revert_now(conn, p)
-    assert sent(spy)[2:] == ["kill $(cat /home/netops/agnoknot-timer.pid)", *negations, reload]
+    assert timer == ("nohup setsid sh -c 'sleep 300; sh /home/netops/agnoknot-undo.sh; sudo /usr/lib/frr/frr-reload.py "
+                     "--reload /home/netops/agnoknot-pre.conf' > /dev/null 2>&1 < /dev/null & "
+                     "echo $! > /home/netops/agnoknot-timer.pid")
+    assert len(timer) < 511  # width of the Netmiko terminal: a longer command wraps and its echo is not found
+    script = uploads["/home/netops/agnoknot-undo.sh"].splitlines()
+    assert len(script) == count and all(
+        line == f"vtysh -c 'configure terminal' -c 'interface eth{i}' -c 'no description' -c end"
+        for i, line in enumerate(script))
+
+
+def test_frr_rollback_runs_the_script_before_reloading_the_copy():
+    spy, conn = session()
+    revert.revert_now(conn, Plan("srv1", "linux", undo=["no ip route 10.99.0.0/16 10.0.10.1"]))
+    assert sent(spy) == ["kill $(cat /home/netops/agnoknot-timer.pid)", "sh /home/netops/agnoknot-undo.sh",
+                         "sudo /usr/lib/frr/frr-reload.py --reload /home/netops/agnoknot-pre.conf"]
 
 
 def test_frr_rejected_command():

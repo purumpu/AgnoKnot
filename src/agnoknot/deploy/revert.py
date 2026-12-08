@@ -2,9 +2,10 @@
 
 The timer runs on the device, so a change is rolled back even when the connection is lost:
 IOS — configure terminal revert timer (archive on unix:); RouterOS — /export terse file=agnoknot-pre,
-inverse script agnoknot-undo.rsc and a scheduler; FRR — copy of the configuration and a background job
-that removes the lines the change added (one vtysh call each, so a line a partial change never added
-does not stop the rest), then reloads the copy with frr-reload, which brings back what the change removed.
+inverse script agnoknot-undo.rsc and a scheduler; FRR — copy of the configuration, a script beside it that
+removes the lines the change added (one vtysh call each, so a line a partial change never added does not
+stop the rest) and a background job that runs the script, then reloads the copy with frr-reload, which
+brings back what the change removed. The command that starts the job has the same length for any change.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ UNDO = "agnoknot-undo.rsc"
 TIMER = "agnoknot-revert"
 FRR_PRE = f"/home/netops/{PRE}.conf"
 FRR_PID = "/home/netops/agnoknot-timer.pid"
+FRR_UNDO = "/home/netops/agnoknot-undo.sh"
 FRR_RELOAD = "sudo /usr/lib/frr/frr-reload.py --reload"
 # Seconds to wait after the timer before checking an unreachable device.
 MARGIN = 30
@@ -51,9 +53,9 @@ def _vtysh(commands: list[str]) -> str:
     return "vtysh " + " ".join(f"-c {shlex.quote(c)}" for c in ["configure terminal", *commands, "end"])
 
 
-def _frr_restore(p: Plan) -> list[str]:
-    """Shell commands that bring FRR back to the copy: the negations of the change, then the reload."""
-    return [_vtysh(line.split(SEPARATOR)) for line in p.undo] + [f"{FRR_RELOAD} {FRR_PRE}"]
+def _frr_undo(p: Plan) -> str:
+    """Script that removes the lines the change adds, one vtysh call per line."""
+    return "".join(_vtysh(line.split(SEPARATOR)) + "\n" for line in p.undo)
 
 
 def upload(conn, name: str, text: str) -> None:
@@ -80,7 +82,8 @@ def protect(conn, p: Plan, seconds: int) -> list[str]:
         return _errors("routeros", out)
     if p.platform == "linux":
         out = conn.send_command(f"vtysh -c 'show running-config' > {FRR_PRE}")
-        timer = "; ".join([f"sleep {seconds}", *_frr_restore(p)])
+        upload(conn, FRR_UNDO, _frr_undo(p))  # always written: an older script never runs for this change
+        timer = f"sleep {seconds}; sh {FRR_UNDO}; {FRR_RELOAD} {FRR_PRE}"
         out += conn.send_command(f"nohup setsid sh -c {shlex.quote(timer)} > /dev/null 2>&1 < /dev/null & "
                                  f"echo $! > {FRR_PID}")
         return _errors("linux", out)
@@ -120,10 +123,8 @@ def revert_now(conn, p: Plan) -> list[str]:
         out += conn.send_command(f"/import file-name={UNDO}", cmd_verify=False)
         return _errors("routeros", out)
     out = conn.send_command(f"kill $(cat {FRR_PID})")
-    *negations, reload = _frr_restore(p)
-    for command in negations:
-        conn.send_command(command)  # a line a partial change never added is refused: nothing to remove
-    out += conn.send_command(reload)
+    conn.send_command(f"sh {FRR_UNDO}")  # a line a partial change never added is refused: nothing to remove
+    out += conn.send_command(f"{FRR_RELOAD} {FRR_PRE}")
     return _errors("linux", out)
 
 
