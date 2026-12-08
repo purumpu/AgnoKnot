@@ -102,6 +102,21 @@ def test_frr_copy_background_reload_and_confirmation():
                              "sudo /usr/lib/frr/frr-reload.py --reload /home/netops/agnoknot-pre.conf"]
 
 
+def test_frr_removes_the_added_lines_before_reloading_the_copy():
+    """Both the timer on the device and an immediate rollback run each negation alone, then the reload."""
+    spy, conn = session()
+    p = Plan("srv1", "linux", commands=["interface eth1", "description dist1 rev B", "exit"],
+             undo=["interface eth1 > no description", "no ip route 10.99.0.0/16 10.0.10.1"])
+    negations = ["vtysh -c 'configure terminal' -c 'interface eth1' -c 'no description' -c end",
+                 "vtysh -c 'configure terminal' -c 'no ip route 10.99.0.0/16 10.0.10.1' -c end"]
+    reload = "sudo /usr/lib/frr/frr-reload.py --reload /home/netops/agnoknot-pre.conf"
+    revert.protect(conn, p, 90)
+    timer = sent(spy)[1]
+    assert "sleep 90; " + "; ".join(negations).replace("'", "'\"'\"'") + "; " + reload in timer
+    revert.revert_now(conn, p)
+    assert sent(spy)[2:] == ["kill $(cat /home/netops/agnoknot-timer.pid)", *negations, reload]
+
+
 def test_frr_rejected_command():
     spy, conn = session({"vtysh -c 'configure terminal' -c 'ip rout x' -c end": "% Unknown command: ip rout x"})
     assert revert.apply(conn, Plan("wan1", "linux", commands=["ip rout x"]), 60) == ["% Unknown command: ip rout x"]

@@ -7,7 +7,8 @@ import pytest
 from agnoknot.deploy.device import (CHECKS, complete_undo, plan, postcheck, postcheck_commands, verbose_commands,
                                     waiting)
 from agnoknot.drift import report as r
-from agnoknot.model import load_model, parse_model
+from agnoknot.drift.normalize import SEPARATOR, normalize
+from agnoknot.model import load_model, parse_model, read_yaml
 from agnoknot.secrets import public_key_info
 from doubles import make_credentials
 from helpers import device, model_data, router
@@ -184,6 +185,46 @@ def test_frr_lines_of_the_template_are_removed_in_the_forms_vtysh_takes():
                           "interface eth1", "no description", "no ip address 10.0.11.10/24", "no shutdown", "exit"]
     changed = plan_of("vpn1", running("vpn1").replace("description core2", "description core2 rev B"))
     assert changed.commands == ["interface eth1", "no description", "description core2", "exit"]
+
+
+def frr(lines: list[str], commands: list[str]) -> list[str]:
+    """vtysh as far as the test needs: sections, a line added, 'no' removes it ('no description' any text)."""
+    lines, section = list(lines), ""
+    for c in commands:
+        if c == "exit":
+            section = ""
+        elif c.startswith("interface "):
+            section = c + SEPARATOR
+        elif c.startswith("no "):
+            what = c[3:]
+            lines = [l for l in lines if not (l.startswith(section) and (
+                l[len(section):] == what or (what == "description" and l[len(section):].startswith("description "))))]
+        else:
+            lines.append(section + c)
+    return lines
+
+
+def test_frr_rollback_gives_the_exact_copy():
+    """A change adds a description, an address, a route and shutdown; its negations and the reload of the copy
+    (which only adds what is missing) give back the copy line for line; the reload alone would not."""
+    data = read_yaml(ROOT / "inventory")
+    srv1 = next(d for d in data["devices"] if d["name"] == "srv1")
+    srv1["interfaces"][0].update(description="dist1 rev B", enabled=False)
+    data["static_routes"].append({"device": "srv1", "prefix": "10.99.0.0/16", "next_hop": "10.0.10.1"})
+    target = parse_model(data)
+    copy = running("srv1").replace(" ip address 10.0.10.10/24\n", "")
+    p = plan(target, "srv1", copy, accounts(), CREDS)
+    assert p.undo == ["no ip route 10.99.0.0/16 10.0.10.1", "interface eth1 > no description",
+                      "interface eth1 > no ip address 10.0.10.10/24", "interface eth1 > no shutdown"]
+
+    def lines(text):
+        return normalize(text, "linux", "eth0", key_hash=False, ordered=True)
+
+    changed = frr(lines(copy), p.commands)
+    assert sorted(changed) == sorted(lines(r.reference(target, "srv1", CREDS.public_key)))
+    undone = frr(changed, [c for u in p.undo for c in [*u.split(SEPARATOR), "exit"]])
+    assert sorted(undone + [l for l in lines(copy) if l not in undone]) == sorted(lines(copy))
+    assert "interface eth1 > description dist1 rev B" in changed + [l for l in lines(copy) if l not in changed]
 
 
 def test_ios_removes_a_description_with_its_text():

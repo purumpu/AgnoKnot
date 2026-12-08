@@ -24,7 +24,8 @@ class Plan:
     prepare: IOS archive lines, applied before the revert timer that needs them;
     commands: the change itself, applied under the revert timer;
     accounts: removal of accounts outside the model, applied only after the change is confirmed;
-    undo: RouterOS inverse script that brings the running configuration back;
+    undo: RouterOS inverse script that brings the running configuration back; FRR: negations of the lines
+    the change adds ('section > command'), run before the copy is reloaded, which restores what it removed;
     current: RouterOS 'set' lines of the reference the undo resets to the values read before the change
     (export omits defaults, export verbose shows them; see complete_undo);
     warnings: differences no command can undo.
@@ -82,7 +83,20 @@ def plan(model: Model, name: str, running: str, accounts: list[str], creds: Cred
         L_plus = [l for l in L_plus if l not in intended]
         children = {l.rsplit(SEPARATOR, 1)[0] for l in actual + intended if SEPARATOR in l}
         _nested(p, L_plus, L_minus, users, children)
+        if dev.platform == "linux":
+            p.undo = _frr_undo(L_minus, children)
     return p
+
+
+def _frr_undo(added: list[str], children: set[str]) -> list[str]:
+    """FRR: 'section > negation' of every line the change adds; interfaces themselves stay."""
+    undo = []
+    for line in added:
+        path = line.split(SEPARATOR)
+        negation = None if line in children else _negation(path[-1], "linux")
+        if negation:
+            undo.append(SEPARATOR.join([*path[:-1], negation]))
+    return undo
 
 
 def _negation(last: str, platform: str) -> str | None:
