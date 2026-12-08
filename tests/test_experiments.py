@@ -239,11 +239,53 @@ def test_drift_change_is_sent_as_typed_and_judged_by_the_report():
     change = drift.changes()[0]
     device = {"level": "critical", "delta": 0.02, "findings": [
         {"side": "+", "level": "critical", "line": "username drift-test privilege 1 nopassword"}]}
-    row = drift.judge(change, "ios", device, [], 3.1, {"findings": []})
-    assert (row["expected"], row["found"], row["ok"], row["plus"], row["minus"], row["restored"]) == (
-        "critical", "critical", True, 1, 0, True)
-    row = drift.judge(change, "ios", {"error": "timeout", "findings": []}, [], 3.1, {"error": "timeout"})
-    assert (row["found"], row["ok"], row["restored"]) == ("not audited", False, False)
+    row = drift.judge(change, "ios", device, [], [], 3.1, {"findings": []})
+    assert (row["expected"], row["found"], row["result"], row["plus"], row["minus"], row["restored"]) == (
+        "critical", "critical", "match", 1, 0, True)
+    row = drift.judge(change, "ios", {"error": "timeout", "findings": []}, [], [], 3.1, {"error": "timeout"})
+    assert (row["found"], row["result"], row["restored"]) == ("not audited", "mismatch", False)
+    refused = "%ERROR: Security policy check failed, configuration can't be applied"
+    row = drift.judge(change, "ios", {"level": None, "findings": []}, [refused], [], 3.1, {"findings": []})
+    assert (row["result"], row["ok"], row["device_message"], row["restored"]) == ("not_applied", False, refused, True)
+    assert drift.summary([row, {"result": "match"}, {"result": "mismatch"}]) == {
+        "match": 1, "mismatch": 1, "not_applied": 1, "applied": 2}
+
+
+def test_refused_change_does_not_fail_the_drift_experiment(monkeypatch, capsys):
+    """Exit code 0 when every applied change matches, even if the device refused another one."""
+    import csv
+
+    import agnoknot.model
+
+    drift = experiment("drift")
+    model = agnoknot.model.load_model(ROOT / "inventory")
+    refused = "%ERROR: Security policy check failed, configuration can't be applied"
+    chosen = [c for c in drift.changes() if c.name in ("core1 SSH timeout", "core1 description")]
+    ssh, description = chosen
+    drifted = {}
+
+    def on_device(m, name, lines):
+        if lines == ssh.apply:
+            return [refused]
+        drifted[name] = lines == description.apply
+        return []
+
+    def audit(name):
+        if drifted.get(name):
+            return {"level": "minor", "delta": 0.03, "findings": [{"side": "+", "level": "minor", "line": "x"}]}, 1.0
+        return {"level": None, "findings": []}, 1.0
+
+    monkeypatch.setattr(drift, "changes", lambda: chosen)
+    monkeypatch.setattr(drift, "on_device", on_device)
+    monkeypatch.setattr(drift, "audit", audit)
+    monkeypatch.setattr(agnoknot.model, "load_model", lambda path: model)
+    assert drift.main([]) == 0
+    out = capsys.readouterr()
+    rows = {r["change"]: r for r in csv.DictReader(out.out.splitlines())}
+    assert {n: r["result"] for n, r in rows.items()} == {"core1 SSH timeout": "not_applied",
+                                                        "core1 description": "match"}
+    assert rows["core1 SSH timeout"]["device_message"] == refused
+    assert "match 1, mismatch 0; not applied by the device 1" in out.err
 
 
 def test_deployment_time_is_predicted_from_the_smallest_n_with_waves_of_k():

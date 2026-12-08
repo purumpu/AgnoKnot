@@ -11,6 +11,8 @@ addressing, routes, VLAN, STP and interface state; minor for descriptions.
 ACL and SNMP are left out: the requirement names no level for them. classify.py puts snmp-server and
 /snmp among the management services (critical); an ACL matches no rule and is significant.
 An unused port is tried on IOS only: CHR and FRR in the lab have only the ports of their links.
+A change the device itself refuses (an error line in its answer) is 'not_applied': it is kept in the results
+with the message of the device, but left out of the share of changes the system classified as required.
 The operations go to their own journal and reports in /work/logs/drift-exp. Nothing secret is printed.
 """
 
@@ -30,8 +32,9 @@ EXPECTED = {"accounts": CRITICAL, "access keys": CRITICAL, "management": CRITICA
             "addressing": SIGNIFICANT, "routes": SIGNIFICANT, "vlan": SIGNIFICANT, "stp": SIGNIFICANT,
             "interface state": SIGNIFICANT, "description": MINOR}
 EXP = "/work/logs/drift-exp"
-FIELDS = ("change", "device", "platform", "kind", "expected", "found", "ok", "plus", "minus", "delta",
-          "apply_errors", "audit_s", "restored", "lines")
+FIELDS = ("change", "device", "platform", "kind", "expected", "found", "result", "ok", "plus", "minus", "delta",
+          "device_message", "undo_errors", "audit_s", "restored", "lines")
+RESULTS = ("match", "mismatch", "not_applied")
 
 
 @dataclass(frozen=True)
@@ -55,8 +58,7 @@ def changes() -> list[Change]:
         Change("core1 key", "core1", "access keys",
                ("ip ssh pubkey-chain", " username drift-test", f"  key-hash ssh-rsa {key_hash()}"),
                ("ip ssh pubkey-chain", " no username drift-test")),
-        Change("core1 telnet on vty", "core1", "management", ("line vty 0 4", " transport input telnet ssh"),
-               ("line vty 0 4", " transport input ssh")),
+        Change("core1 SSH timeout", "core1", "management", ("ip ssh time-out 30",), ("ip ssh time-out 60",)),
         Change("core1 unused port up", "core1", "unused port", ("interface Ethernet0/3", " no shutdown"),
                ("interface Ethernet0/3", " shutdown")),
         Change("core1 secondary address", "core1", "addressing",
@@ -150,14 +152,18 @@ def audit(name: str) -> tuple[dict, float]:
         return {"error": f"drift exited with {result.returncode}", "findings": []}, elapsed
 
 
-def judge(change: Change, platform: str, device: dict, errors: list[str], elapsed: float, after: dict) -> dict:
+def judge(change: Change, platform: str, device: dict, errors: list[str], undo_errors: list[str], elapsed: float,
+          after: dict) -> dict:
+    """match or mismatch of the level the system gave; not_applied when the device refused the change."""
     findings = device.get("findings", [])
     found = device.get("level") if not device.get("error") else "not audited"
     expected = EXPECTED[change.kind]
+    result = "not_applied" if errors else "match" if found == expected else "mismatch"
     return {"change": change.name, "device": change.device, "platform": platform, "kind": change.kind,
-            "expected": expected, "found": found, "ok": found == expected and not errors,
+            "expected": expected, "found": found, "result": result, "ok": result == "match",
             "plus": sum(f["side"] == "+" for f in findings), "minus": sum(f["side"] == "-" for f in findings),
-            "delta": device.get("delta"), "apply_errors": "; ".join(errors), "audit_s": elapsed,
+            "delta": device.get("delta"), "device_message": "; ".join(errors), "undo_errors": "; ".join(undo_errors),
+            "audit_s": elapsed,
             "restored": not after.get("error") and not after.get("findings"),
             "lines": " | ".join(f"{f['side']} {f['level']}: {f['line']}" for f in findings)}
 
@@ -179,17 +185,26 @@ def main(argv: list[str]) -> int:
         found, elapsed = audit(change.device)
         undo_errors = on_device(model, change.device, change.undo)
         after, _ = audit(change.device)
-        row = judge(change, platform, found, errors + [f"undo: {e}" for e in undo_errors], elapsed, after)
+        row = judge(change, platform, found, errors, undo_errors, elapsed, after)
         rows.append(row)
-        print(f"{change.name}: expected {row['expected']}, found {row['found']}, restored {row['restored']}",
-              file=sys.stderr)
+        print(f"{change.name}: {row['result']}, expected {row['expected']}, found {row['found']}, "
+              f"restored {row['restored']}" + (f"; device: {row['device_message']}" if errors else ""), file=sys.stderr)
         if not row["restored"]:
             print(f"{change.device} is not back in sync: stopped; run lab-deploy", file=sys.stderr)
             break
     writer = csv.DictWriter(sys.stdout, fieldnames=FIELDS)
     writer.writeheader()
     writer.writerows(rows)
-    return 0 if rows and all(r["ok"] and r["restored"] for r in rows) else 1
+    counts = summary(rows)
+    print(f"applied {counts['applied']}: match {counts['match']}, mismatch {counts['mismatch']}; "
+          f"not applied by the device {counts['not_applied']}", file=sys.stderr)
+    applied = [r for r in rows if r["result"] != "not_applied"]
+    return 0 if applied and all(r["ok"] for r in applied) and all(r["restored"] for r in rows) else 1
+
+
+def summary(rows: list[dict]) -> dict[str, int]:
+    counts = {k: sum(r["result"] == k for r in rows) for k in RESULTS}
+    return {**counts, "applied": counts["match"] + counts["mismatch"]}
 
 
 if __name__ == "__main__":
