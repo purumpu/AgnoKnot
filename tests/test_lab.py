@@ -294,7 +294,7 @@ class FakeVault:
 
     def __init__(self, initialized: bool):
         self.initialized, self.sealed, self.calls = initialized, True, []
-        self.mounts, self.auth, self.policies, self.roles = {}, {}, {}, {}
+        self.mounts, self.auth, self.policies, self.roles, self.audit = {}, {}, {}, {}, {}
         self.secret_ids: set[str] = set()
 
     def __call__(self, url, method="GET", body=None, token=None):
@@ -311,8 +311,10 @@ class FakeVault:
         if token != "t-placeholder":
             return 403, {"errors": ["permission denied"]}
         kind, _, name = endpoint.partition("/")
-        if endpoint in ("sys/mounts", "sys/auth"):
-            return 200, {"data": self.mounts if endpoint == "sys/mounts" else self.auth}
+        if endpoint in ("sys/mounts", "sys/auth", "sys/audit"):
+            return 200, {"data": {"sys/mounts": self.mounts, "sys/auth": self.auth, "sys/audit": self.audit}[endpoint]}
+        if endpoint.startswith("sys/audit/"):
+            self.audit[endpoint.removeprefix("sys/audit/") + "/"] = body
         if endpoint.startswith("sys/mounts/"):
             self.mounts[endpoint.removeprefix("sys/mounts/") + "/"] = body
         elif endpoint.startswith("sys/auth/"):
@@ -364,15 +366,20 @@ def test_secrets_script_makes_the_lab_ca_and_the_vault_certificate(lab_secrets):
     assert (tls / "vault.crt").read_bytes() == before
 
 
-def test_vault_is_reached_only_over_tls():
-    """The listener has a certificate; every client uses https and the lab CA."""
+@pytest.mark.parametrize("topology, address", [("agnoknot.clab.yml", "10.255.0.5"),
+                                                ("agnoknot-scale.clab.yml", "10.255.1.5")])
+def test_vault_is_reached_only_over_tls(topology, address):
+    """The listener has a certificate; every client uses https and the lab CA; both labs share the storage."""
     config = (ROOT / "lab" / "vault" / "config.hcl").read_text()
     assert "tls_disable" not in config and 'tls_cert_file = "/vault/tls/vault.crt"' in config
-    nodes = yaml.safe_load((ROOT / "lab" / "agnoknot.clab.yml").read_text())["topology"]["nodes"]
+    nodes = yaml.safe_load((ROOT / "lab" / topology).read_text())["topology"]["nodes"]
+    assert nodes["vault"]["mgmt-ipv4"] == address
     assert "${LAB_SECRETS}/tls/vault.key:/vault/tls/vault.key:ro" in nodes["vault"]["binds"]
+    assert "${LAB_SECRETS}/vault-data:/vault/file" in nodes["vault"]["binds"]
     system = nodes["agnoknot"]
-    assert system["env"]["VAULT_ADDR"] == "https://10.255.0.5:8200"
+    assert system["env"]["VAULT_ADDR"] == f"https://{address}:8200"
     assert f"${{LAB_SECRETS}}/tls/ca.crt:{system['env']['VAULT_CACERT']}:ro" in system["binds"]
+    assert {"${LAB_SECRETS}/approle:/run/approle:ro", "..:/work/repo:ro", "logs:/work/logs"} <= set(system["binds"])
     assert "VAULT_ADDR := https://" in (ROOT / "Makefile").read_text()
     assert "http://" not in config + (ROOT / "lab" / "scripts" / "collect.py").read_text()
 
@@ -487,6 +494,16 @@ def test_vault_access_is_set_up_with_approle(tmp_path, ca, monkeypatch):
         for name in ("role_id", "secret_id"):
             assert stat.S_IMODE((folder / name).stat().st_mode) == 0o600
     assert (tmp_path / "approle" / "auditor" / "role_id").read_text() == "rid-auditor"
+
+
+def test_vault_audit_log_is_enabled_once_in_the_vault_storage(tmp_path, ca, monkeypatch):
+    vault_init = lab_script("vault_init")
+    fake = FakeVault(initialized=False)
+    monkeypatch.setattr(vault_init, "call", fake)
+    assert vault_init.main("https://vault", str(tmp_path)) == 0
+    assert fake.audit == {"file/": {"type": "file", "options": {"file_path": "/vault/file/audit.log"}}}
+    assert vault_init.main("https://vault", str(tmp_path)) == 0
+    assert fake.calls.count("sys/audit/file") == 1
 
 
 def test_vault_setup_keeps_a_valid_secret_id(tmp_path, ca, monkeypatch):

@@ -60,12 +60,16 @@ def fail(message: str, code: int = 1) -> typer.Exit:
 def authorize(operation: str, vault: str, approle: Path, journal: Path):
     """Log in to Vault and check the role; on failure record the event and exit with 3 or 4.
 
-    Returns the Vault client (its token is revoked by the caller) and the role.
+    Returns the Vault client (its token is revoked by the caller when the operation ends) and the role.
+    A token whose role cannot be read is revoked at once.
     """
+    client = None
     try:
         client = login(vault, approle)
         role = role_of(client)
     except VaultUnavailable as exc:
+        if client is not None:  # logged in, but the role could not be read
+            revoke(client)
         oplog.append(journal, {"operation": operation, "role": None, "result": "vault_unavailable",
                                "details": str(exc)})
         raise fail(f"Vault is unavailable or denies access, nothing was done: {exc}", VAULT)
@@ -216,31 +220,36 @@ def drift_command(
     The report is saved in the reports directory and its id recorded in the journal.
     """
     client, role = authorize("drift", vault, approle, journal)
+    creds = fetched = None
     try:
         m = load(model, USAGE)
         names = selected(m, device, USAGE)
         creds = credentials(client, "drift", role, journal)
+        error = None
         try:
             fetched = collect.fetch(m, names, creds, accounts=True)
         except ValueError as exc:
-            raise fail(str(exc), USAGE)
+            error = str(exc)  # raised outside the handler: the traceback would keep the credentials alive
+        if error:
+            raise fail(error, USAGE)
+        devices = []
+        for f in fetched:
+            if not f.ok:
+                devices.append(drift_report.DeviceDrift(f.device, m.devices[f.device].platform, error=f.error))
+                continue
+            running = creds.redact(f.text)
+            accounts = [creds.redact(a) for a in f.accounts]
+            devices.append(drift_report.audit(m, f.device, running, accounts, creds.public_key))
+        rep = drift_report.new_report(devices, role, head_commit(model))
+        drift_report.save(rep, reports)
+        oplog.append(journal, {"operation": "drift", "role": role, "result": rep.result, "report": rep.id,
+                               "commit": rep.commit, "devices": names, "delta": round(rep.delta, 4)})
+        typer.echo(_json.dumps(rep.to_dict(), ensure_ascii=False, indent=2) if json else rep.to_text())
+        raise typer.Exit(rep.exit_code)
     finally:
+        # The token lives until the operation ends; the credentials and the raw configurations are dropped.
         revoke(client)
-
-    devices = []
-    for f in fetched:
-        if not f.ok:
-            devices.append(drift_report.DeviceDrift(f.device, m.devices[f.device].platform, error=f.error))
-            continue
-        running = creds.redact(f.text)
-        accounts = [creds.redact(a) for a in f.accounts]
-        devices.append(drift_report.audit(m, f.device, running, accounts, creds.public_key))
-    rep = drift_report.new_report(devices, role, head_commit(model))
-    drift_report.save(rep, reports)
-    oplog.append(journal, {"operation": "drift", "role": role, "result": rep.result, "report": rep.id,
-                           "commit": rep.commit, "devices": names, "delta": round(rep.delta, 4)})
-    typer.echo(_json.dumps(rep.to_dict(), ensure_ascii=False, indent=2) if json else rep.to_text())
-    raise typer.Exit(rep.exit_code)
+        creds = fetched = None
 
 
 def _preflight(model: Path, base: str | None):
@@ -263,7 +272,9 @@ def deploy_command(
     threshold: Annotated[float, typer.Option(
         min=0.0, max=1.0, help="Highest share of failed devices with changes a wave may have.")] = 0.34,
     inject_fault: Annotated[Optional[list[str]], typer.Option(
-        help="Fail the post-check of this device on purpose.")] = None,
+        help="For trials: fail this device on purpose, DEV or DEV:KIND; KIND is postcheck (default), "
+             "command (a rejected command in the middle of the change) or mgmt (the host cuts the "
+             "management link, see lab/README.md).")] = None,
     confirm_timeout: Annotated[int, typer.Option(
         min=60, help="Seconds until a device rolls back by itself without confirmation.")] = 300,
     vault: VaultAddr = DEFAULT_VAULT,
@@ -278,10 +289,11 @@ def deploy_command(
     operation = "dry-run" if dry_run else "deploy"
     started = time.monotonic()
     client, role = authorize(operation, vault, approle, journal)
+    creds = result = None
     try:
         m = load(model, USAGE)
         names = selected(m, device, USAGE)
-        selected(m, inject_fault, USAGE)
+        selected(m, [f.partition(":")[0] for f in inject_fault or ()], USAGE)
         commit = head_commit(model)
         if not dry_run and (commit is None or uncommitted(model)):
             raise fail("Commit the model first: the journal records the commit that is deployed", USAGE)
@@ -297,15 +309,31 @@ def deploy_command(
             typer.echo(report.to_text())
             raise typer.Exit(REJECTED)
         creds = credentials(client, operation, role, journal)
+        t0 = round(time.monotonic() - started, 3)
+        error = None
+        try:
+            result = waves.deploy(m, names, creds, wave_size, threshold, confirm_timeout, set(inject_fault or ()),
+                                  dry_run)
+        except ValueError as exc:
+            error = str(exc)  # raised outside the handler: the traceback would keep the credentials alive
+        if error:
+            raise fail(error, USAGE)
+        result.durations["t0"] = t0
+        _print_deployment(result, dry_run)
+        oplog.append(journal, {"operation": operation, "role": role, "result": result.status, "commit": commit,
+                               "base": base, "devices": names, "intervention": result.intervention,
+                               "waves": result.waves, "durations": result.durations,
+                               "outcome": {n: r.summary() for n, r in result.devices.items()}})
+        if result.intervention:
+            raise typer.Exit(INTERVENTION)
+        raise typer.Exit({waves.STOPPED: STOPPED, waves.PARTIAL: PARTIAL}.get(result.status, OK))
     finally:
+        # The token lives until the operation ends; credentials and the plans that carry them are dropped.
         revoke(client)
-    t0 = round(time.monotonic() - started, 3)
-    try:
-        result = waves.deploy(m, names, creds, wave_size, threshold, confirm_timeout, set(inject_fault or ()),
-                              dry_run)
-    except ValueError as exc:
-        raise fail(str(exc), USAGE)
-    result.durations["t0"] = t0
+        creds = result = None
+
+
+def _print_deployment(result: waves.Deployment, dry_run: bool) -> None:
     for i, wave in enumerate(result.waves, 1):
         typer.echo(f"Wave {i}: {', '.join(wave)}")
         for name in wave:
@@ -322,13 +350,6 @@ def deploy_command(
     typer.echo(f"Result: {result.status}")
     if result.intervention:
         typer.echo(f"needs intervention: {', '.join(result.intervention)}")
-    oplog.append(journal, {"operation": operation, "role": role, "result": result.status, "commit": commit,
-                           "base": base, "devices": names, "intervention": result.intervention,
-                           "waves": result.waves, "durations": result.durations,
-                           "outcome": {n: r.summary() for n, r in result.devices.items()}})
-    if result.intervention:
-        raise typer.Exit(INTERVENTION)
-    raise typer.Exit({waves.STOPPED: STOPPED, waves.PARTIAL: PARTIAL}.get(result.status, OK))
 
 
 @app.command("rollback")

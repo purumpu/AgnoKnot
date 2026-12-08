@@ -1,0 +1,42 @@
+{# VyOS 1.4: the configuration as set commands, the form of 'show configuration commands'. #}
+{% if switching or lags %}
+{{ fail(hostname ~ ": VLANs, STP and aggregated channels are not rendered for VyOS yet") }}
+{% endif %}
+set system host-name '{{ hostname }}'
+{% if services.domain %}
+set system domain-name '{{ services.domain }}'
+{% endif %}
+{% for server in services.dns %}
+set system name-server '{{ server }}'
+{% endfor %}
+{% for server in services.ntp %}
+set service ntp server '{{ server }}'
+{% endfor %}
+{% for server in services.syslog %}
+set system syslog host '{{ server }}' facility all level 'info'
+{% endfor %}
+{% if services.banner %}
+set system login banner pre-login '{{ services.banner }}'
+{% endif %}
+set service ssh
+{% for user in services.users %}
+set system login user '{{ user }}' authentication plaintext-password '{{ secret }}'
+{% endfor %}
+{% for itf in interfaces %}
+{% if itf.ipv4 %}
+set interfaces ethernet '{{ itf.name }}' address '{{ itf.ipv4 }}'
+{% endif %}
+{% if itf.description %}
+set interfaces ethernet '{{ itf.name }}' description '{{ itf.description }}'
+{% endif %}
+{% if not itf.enabled %}
+set interfaces ethernet '{{ itf.name }}' disable
+{% endif %}
+{% endfor %}
+{% for port in unused_ports %}
+set interfaces ethernet '{{ port }}' description '{{ unused_description }}'
+set interfaces ethernet '{{ port }}' disable
+{% endfor %}
+{% for route in routes %}
+set protocols static route '{{ route.prefix }}' next-hop '{{ route.next_hop }}'
+{% endfor %}

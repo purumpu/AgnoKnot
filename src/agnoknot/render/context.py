@@ -1,4 +1,4 @@
-"""Vendor-neutral layer: one device of the model as template input (report, 5.3)."""
+"""Vendor-neutral layer: one device of the model as template input."""
 
 from __future__ import annotations
 

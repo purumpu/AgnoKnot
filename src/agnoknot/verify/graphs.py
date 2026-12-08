@@ -1,4 +1,4 @@
-"""Graphs of the three levels built from the model (report, 4.2-4.3)."""
+"""Graphs of the three levels built from the model: physical, VLAN and forwarding."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def V_w(model: Model, w: int) -> set[str]:
 
 
 def vlan_graph(model: Model, w: int) -> nx.MultiGraph:
-    """G_w by formula (4.2); members of one aggregated channel are merged into one edge."""
+    """G_w: links that carry VLAN w; members of one aggregated channel are merged into one edge."""
     links = [
         link for link in model.links
         if s(model, link) and w in model.interface(link.a).allowed_vlans & model.interface(link.b).allowed_vlans
@@ -93,7 +93,7 @@ def kappa(G: nx.Graph) -> int:
 
 
 def mu(G_w: nx.MultiGraph) -> int:
-    """Cyclomatic number (4.8): mu = |E_w| - |V_w| + kappa(G_w)."""
+    """Cyclomatic number mu = |E_w| - |V_w| + kappa(G_w)."""
     return G_w.number_of_edges() - G_w.number_of_nodes() + kappa(G_w)
 
 
@@ -238,9 +238,9 @@ def _h(model, d, owner, connected, routes):
 
 
 def forwarding_graph(model: Model, d: IPv4Network) -> nx.DiGraph:
-    """D_d by formula (4.3): at most one outgoing arc per node."""
+    """F_d: forwarding graph of prefix d, at most one outgoing arc per node."""
     h_d, _ = h(model, d)
-    D_d = nx.DiGraph()
-    D_d.add_nodes_from(model.devices)
-    D_d.add_edges_from((v, u) for v, u in h_d.items() if u is not None)
-    return D_d
+    F_d = nx.DiGraph()
+    F_d.add_nodes_from(model.devices)
+    F_d.add_edges_from((v, u) for v, u in h_d.items() if u is not None)
+    return F_d

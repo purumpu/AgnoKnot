@@ -244,6 +244,38 @@ def test_drift_in_sync_exits_0_and_records_the_report(lab, role):
     assert vault.tokens == {} and CREDS.password not in result.output
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_drift_token_lives_until_the_report_is_saved_and_credentials_are_dropped(lab, monkeypatch, fails):
+    """Revoked at the end of the audit, also when it fails; nothing keeps the credentials afterwards."""
+    import gc
+    import weakref
+
+    from agnoknot.deploy import collect
+    from agnoknot.drift import report as drift_report
+
+    vault, connections, run, tmp = lab
+    connections(device_outputs())
+    fetch, save, seen = collect.fetch, drift_report.save, {}
+
+    def watched_fetch(model, names, creds, **kwargs):
+        seen["creds"] = weakref.ref(creds)
+        if fails:
+            raise ValueError("core1 has no management address")
+        return fetch(model, names, creds, **kwargs)
+
+    def watched_save(rep, directory):
+        seen["tokens_at_save"] = len(vault.tokens)
+        return save(rep, directory)
+
+    monkeypatch.setattr(collect, "fetch", watched_fetch)
+    monkeypatch.setattr(drift_report, "save", watched_save)
+    result = run("engineer", "drift", "-m", ROOT / "inventory")
+    assert result.exit_code == (cli.USAGE if fails else 0)
+    assert seen.get("tokens_at_save") == (None if fails else 1) and vault.tokens == {}
+    gc.collect()
+    assert seen["creds"]() is None
+
+
 def test_drift_reports_the_highest_class_as_json(lab):
     vault, connections, run, tmp = lab
     connections(device_outputs({"core1": [(" description core2\n", " description temporary\n")],

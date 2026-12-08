@@ -113,6 +113,34 @@ def test_failed_device_is_rolled_back_under_the_threshold(fake):
     assert net.texts["br1"] == drifted("br1") and net.texts["srv1"] == target("srv1")
 
 
+@pytest.mark.parametrize("name", ["core1", "dist1", "srv1"])
+def test_rejected_command_in_the_middle_of_the_change_rolls_the_device_back(fake, name):
+    net = fake(changed={name})
+    result = waves.deploy(MODEL, [name], CREDS, threshold=1.0, inject={f"{name}:command"})
+    run = result.devices[name]
+    assert run.status == waves.ROLLED_BACK and net.texts[name] == drifted(name)
+    assert run.errors == [FakeNetwork.INJECTED[MODEL.devices[name].platform]]
+    sent = "\n".join(net.sent[name])
+    assert waves.BAD_COMMAND[MODEL.devices[name].platform] in sent and run.plan.commands[0] in sent
+    assert all("agnoknot-injected-fault" not in c for c in run.plan.commands)
+
+
+def test_lost_management_leaves_the_device_to_its_timer(fake, monkeypatch, tmp_path):
+    """A marker asks the host to cut the link; the device is lost and checked against its copy after the timer."""
+    net = fake(changed={"core1", "srv1"})
+    monkeypatch.setattr(waves, "FAULT_MARKERS", tmp_path)
+    monkeypatch.setattr(waves, "pause", lambda seconds: net.fail.setdefault("core1", set()).update({2, 3}))
+    result = waves.deploy(MODEL, ["core1", "srv1"], CREDS, threshold=0.5, inject={"core1:mgmt"})
+    assert 0 < int((tmp_path / "core1.mgmt").read_text()) <= 300
+    assert result.devices["core1"].status == waves.ROLLED_BACK and net.texts["core1"] == drifted("core1")
+    assert result.devices["srv1"].status == waves.CONFIRMED and result.status == waves.PARTIAL
+
+
+def test_unknown_kind_of_fault_is_refused():
+    with pytest.raises(ValueError, match="Unknown kind of fault in core1:power"):
+        waves.deploy(MODEL, ["core1"], CREDS, inject={"core1:power"})
+
+
 def test_threshold_exceeded_rolls_back_the_wave_and_stops(fake):
     net = fake(changed={"br1", "srv1", "core1"})
     result = waves.deploy(MODEL, NAMES, CREDS, threshold=0.2, inject={"br1"})
@@ -303,6 +331,30 @@ def test_deploy_command_records_waves_durations_and_base(lab):
     assert vault.tokens == {} and CREDS.password not in dry.output + result.output
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_token_lives_until_the_last_wave_and_credentials_are_dropped(lab, monkeypatch, fails):
+    """Revoked after the deployment, also when it fails; nothing keeps the credentials afterwards."""
+    import gc
+    import weakref
+
+    fake, run, tmp, vault = lab
+    fake(changed={"core1"})
+    deploy, seen = waves.deploy, {}
+
+    def watched(model, names, creds, *args):
+        seen["tokens"], seen["creds"] = dict(vault.tokens), weakref.ref(creds)
+        if fails:
+            raise ValueError("core1 has no management address")
+        return deploy(model, names, creds, *args)
+
+    monkeypatch.setattr(waves, "deploy", watched)
+    result = run("deploy")
+    assert result.exit_code == (cli.USAGE if fails else cli.OK)
+    assert len(seen["tokens"]) == 1 and vault.tokens == {}
+    gc.collect()
+    assert seen["creds"]() is None
+
+
 def test_deploy_reports_skipped_checks_and_the_final_check(lab):
     fake, run, tmp, vault = lab
     fake(changed={"srv1"})
@@ -317,6 +369,9 @@ def test_deploy_reports_skipped_checks_and_the_final_check(lab):
 @pytest.mark.parametrize("changed, args, code", [
     ({"br1", "srv1"}, ["--threshold", "0.5", "--inject-fault", "br1"], cli.PARTIAL),
     ({"br1", "srv1"}, ["--threshold", "0.2", "--inject-fault", "br1"], cli.STOPPED),
+    ({"br1", "srv1"}, ["--threshold", "0.5", "--inject-fault", "br1:command"], cli.PARTIAL),
+    ({"br1"}, ["--inject-fault", "br1:power"], cli.USAGE),
+    ({"br1"}, ["--inject-fault", "br9:command"], cli.USAGE),
 ])
 def test_deploy_exit_codes(lab, changed, args, code):
     fake, run, tmp, vault = lab

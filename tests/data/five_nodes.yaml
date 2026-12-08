@@ -1,4 +1,4 @@
-# Five-node example from subsection 4.5 of the report.
+# Five-node example: two VLANs, one ring, a Linux server on a single link.
 network:
   name: example-4-5
   control_node: v1

@@ -21,7 +21,7 @@ class Comparison:
 
     @property
     def delta(self) -> float:
-        """Drift degree (6.2): (|L+| + |L-|) / |L_ref|."""
+        """Drift degree: (|L+| + |L-|) / |L_ref|."""
         return (len(self.L_plus) + len(self.L_minus)) / max(self.L_ref, 1)
 
     @property

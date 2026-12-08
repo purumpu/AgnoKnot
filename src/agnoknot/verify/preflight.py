@@ -1,4 +1,4 @@
-"""Pre-flight check of a change, steps a)-g) of the algorithm in subsection 4.6."""
+"""Pre-flight check of a change, steps a)-g) of the algorithm of verification."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ def preflight(current: Model, delta: Delta | None = None, full: bool = False) ->
     """Decide whether Delta may be deployed: Valid(Delta) = C1 and C2 and C3 and C4.
 
     By default C3 and the route warnings are checked incrementally, only for the prefixes D_delta
-    whose forwarding graphs Delta can change; for the other prefixes D'_d = D_d. The decision then
+    whose forwarding graphs Delta can change; for the other prefixes F'_d = F_d. The decision then
     equals that of the full check provided the current model was admitted, i.e. satisfies C3.
     With full=True, or without Delta, every prefix of D(M') is checked.
     """
@@ -52,7 +52,7 @@ def preflight(current: Model, delta: Delta | None = None, full: bool = False) ->
         }
         report.warnings += stp_warnings(target, w, G_w, tree)
 
-    # e) forwarding graphs D'_d
+    # e) forwarding graphs F'_d
     prefixes = D(target) if full or not delta else D_delta(current, target)
     hops = next_hops(target, prefixes)
     report.violations += c3(target, hops)

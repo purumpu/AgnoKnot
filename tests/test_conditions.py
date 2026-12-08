@@ -10,7 +10,7 @@ def test_no_isolated_nodes_in_example(five_nodes_data):
 
 
 def test_isolated_node_violates_c1(five_nodes_data):
-    """V_iso by (4.7) lists nodes unreachable from the control node."""
+    """V_iso lists nodes unreachable from the control node."""
     interface(five_nodes_data, "v5", "eth1")["enabled"] = False
     (v,) = c1(parse_model(five_nodes_data))
     assert v.condition == "C1" and v.nodes == ("v5",)
@@ -49,7 +49,7 @@ def triangle(routes):
 
 
 def test_mutual_static_routes_violate_c3():
-    """Two routers pointing at each other for one prefix form a loop (scenario 4)."""
+    """Two routers pointing at each other for one prefix form a loop."""
     m = triangle([("r1", "10.9.0.0/24", "10.0.0.2"), ("r2", "10.9.0.0/24", "10.0.0.1")])
     (v,) = c3(m)
     assert v.condition == "C3" and v.prefix == "10.9.0.0/24"
@@ -83,7 +83,7 @@ def test_c4_holds_for_example(five_nodes_data):
 
 
 def test_duplicate_address_violates_c4(five_nodes_data):
-    """One address on two devices violates C4 (scenario 5)."""
+    """One address on two devices violates C4."""
     interface(five_nodes_data, "v5", "lo")["ipv4"] = "10.0.10.1/24"
     violations = c4(parse_model(five_nodes_data, check_addresses=False))
     assert any("10.0.10.1 is assigned to v1:Vlan10, v5:lo" in v.message for v in violations)

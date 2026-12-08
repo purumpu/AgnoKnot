@@ -3,7 +3,7 @@ import pytest
 
 from agnoknot.model import parse_model
 from agnoknot.verify.graphs import mu, physical_graph, vlan_graph
-from agnoknot.verify.stp import B, E_cyc, V_cyc, b, rings, spanning_tree, stp_warnings, violations_4_14
+from agnoknot.verify.stp import B, E_cyc, V_cyc, b, rings, spanning_tree, stp_warnings, unprotected_ring_nodes
 from helpers import device, model_data, ring, switch
 
 
@@ -26,7 +26,7 @@ def test_bridges_of_example(five_nodes_data):
 
 
 def test_cyclic_edges_and_nodes():
-    """E_w^cyc and V_w^cyc by (4.10) exclude bridges of G_w."""
+    """E_w^cyc and V_w^cyc exclude bridges of G_w."""
     data = ring(4)
     data["devices"].append(switch("tail", ["p1"], mode="none"))
     data["devices"][0]["interfaces"].append({"name": "p3", "mode": "trunk", "vlans": [10]})
@@ -38,7 +38,7 @@ def test_cyclic_edges_and_nodes():
 
 
 def test_spanning_tree_of_example(five_nodes_data):
-    """Root v1 by (4.11), v4 reaches it through v2, link (v3, v4) is blocked."""
+    """Root v1, v4 reaches it through v2, link (v3, v4) is blocked."""
     m, G_w, tree = tree_of(five_nodes_data)
     assert tree.roots == ["v1"]
     assert tree.delta == {"v1": 0, "v2": 20000, "v3": 20000, "v4": 40000}
@@ -54,7 +54,7 @@ def test_equal_cost_tie_prefers_lower_bridge_id(five_nodes_data):
 
 
 def test_lower_cost_path_wins(five_nodes_data):
-    """delta(v) by (4.12) follows the cheapest path to the root."""
+    """delta(v) follows the cheapest path to the root."""
     five_nodes_data["links"][0]["stp_cost"] = 100000
     _, _, tree = tree_of(five_nodes_data)
     assert tree.delta["v2"] == 60000
@@ -72,7 +72,7 @@ def test_root_per_component():
 
 @pytest.mark.parametrize("seed", range(20))
 def test_blocked_count_equals_mu(seed):
-    """With STP on all nodes |E_w minus T_w| = mu(G_w), formula (4.13)."""
+    """With STP on all nodes |E_w minus T_w| = mu(G_w)."""
     g = nx.gnm_random_graph(12, 20, seed=seed)
     devices = [switch(f"n{v}", [f"p{u}" for u in g[v]], priority=4096 * (v % 3)) for v in g]
     links = [(f"n{u}:p{v}", f"n{v}:p{u}") for u, v in g.edges()]
@@ -87,12 +87,12 @@ def test_blocked_count_equals_mu(seed):
     assert len(tree.T_w) == G_w.number_of_nodes() - nx.number_connected_components(G_w)
 
 
-def test_ring_node_without_stp_violates_4_14():
-    """A ring node with sigma_w(v) = 0 violates condition (4.14)."""
+def test_ring_node_without_stp_is_unprotected():
+    """A ring node with sigma_w(v) = 0 is unprotected: condition C2 fails."""
     data = ring(4)
     data["devices"][2]["stp"]["mode"] = "none"
     m = parse_model(data)
-    assert violations_4_14(m, 10, vlan_graph(m, 10)) == {"s3"}
+    assert unprotected_ring_nodes(m, 10, vlan_graph(m, 10)) == {"s3"}
 
 
 def test_node_outside_ring_may_run_without_stp():
@@ -102,15 +102,15 @@ def test_node_outside_ring_may_run_without_stp():
     data["devices"][0]["interfaces"].append({"name": "p3", "mode": "trunk", "vlans": [10]})
     data["links"].append({"a": "s1:p3", "b": "tail:p1"})
     m = parse_model(data)
-    assert violations_4_14(m, 10, vlan_graph(m, 10)) == set()
+    assert unprotected_ring_nodes(m, 10, vlan_graph(m, 10)) == set()
 
 
-def test_vlan_without_stp_flag_violates_4_14():
+def test_vlan_without_stp_flag_leaves_ring_unprotected():
     """A VLAN excluded from STP leaves its rings unprotected."""
     data = ring(3)
     data["vlans"][0]["stp"] = False
     m = parse_model(data)
-    assert violations_4_14(m, 10, vlan_graph(m, 10)) == {"s1", "s2", "s3"}
+    assert unprotected_ring_nodes(m, 10, vlan_graph(m, 10)) == {"s1", "s2", "s3"}
 
 
 def test_parallel_links_need_stp_unless_aggregated():
@@ -118,8 +118,8 @@ def test_parallel_links_need_stp_unless_aggregated():
     devices = [switch("a", ["p1", "p2"], mode="none"), switch("b", ["p1", "p2"], mode="none")]
     plain = parse_model(model_data(devices, [("a:p1", "b:p1"), ("a:p2", "b:p2")]))
     lag = parse_model(model_data(devices, [("a:p1", "b:p1", {"lag": "po1"}), ("a:p2", "b:p2", {"lag": "po1"})]))
-    assert violations_4_14(plain, 10, vlan_graph(plain, 10)) == {"a", "b"}
-    assert violations_4_14(lag, 10, vlan_graph(lag, 10)) == set()
+    assert unprotected_ring_nodes(plain, 10, vlan_graph(plain, 10)) == {"a", "b"}
+    assert unprotected_ring_nodes(lag, 10, vlan_graph(lag, 10)) == set()
 
 
 def warnings_of(data, w=10):
@@ -133,7 +133,7 @@ def test_no_warnings_for_example(five_nodes_data):
 
 
 def test_unexpected_root_warning(five_nodes_data):
-    """Equal priorities make another bridge the root; a warning names it (scenario 3)."""
+    """Equal priorities make another bridge the root; a warning names it."""
     device(five_nodes_data, "v1")["stp"]["priority"] = 32768
     device(five_nodes_data, "v1")["stp"]["bridge_mac"] = "00:00:00:00:00:09"
     found = warnings_of(five_nodes_data)

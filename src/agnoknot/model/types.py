@@ -1,4 +1,4 @@
-"""Typed, vendor-neutral representation of the network model (report, 5.3)."""
+"""Typed, vendor-neutral representation of the network model."""
 
 from __future__ import annotations
 

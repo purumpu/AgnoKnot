@@ -119,9 +119,14 @@ class FakeNetwork:
         self.before[name] = self.texts[name]
         self.pending.add(name)
 
-    def _change(self, name):
+    INJECTED = {"ios": "% Invalid input detected at '^' marker.", "linux": "% Unknown command: agnoknot-injected-fault",
+                "routeros": "bad command name agnoknot-injected-fault (line 1 column 2)"}
+
+    def _change(self, name, sent=""):
         if name not in self.reject:
             self.texts[name] = self.targets[name]
+        if "agnoknot-injected-fault" in sent:
+            return self.INJECTED[self.platform[name]]
         return "% Invalid input detected at '^' marker." if name in self.reject else ""
 
     def __call__(self, **params):
@@ -157,7 +162,7 @@ class FakeNetwork:
                     net._protect(name)
                 elif command.startswith("vtysh -c 'configure terminal'") or (
                         platform == "routeros" and name in net.pending and not command.startswith("/system scheduler")):
-                    return net._change(name)
+                    return net._change(name, command)
                 return ""
 
             send_command_timing = send_command
@@ -166,7 +171,7 @@ class FakeNetwork:
                 net.sent[name] += [config_mode_command, *commands]
                 if "revert timer" in config_mode_command:
                     net._protect(name)
-                    return net._change(name)
+                    return net._change(name, "\n".join(commands))
                 if commands[:1] == ["archive"]:
                     net.texts[name] += "archive\n " + "\n ".join(commands[1:-1]) + "\n"
                 return ""
@@ -230,7 +235,7 @@ class FakeVault:
 
         def lookup_self():
             vault._check_up()
-            return {"data": {"policies": vault._policies(state.token), "ttl": 900}}
+            return {"data": {"policies": vault._policies(state.token), "ttl": 900, "creation_ttl": 900}}
 
         def revoke_self():
             vault._check_up()

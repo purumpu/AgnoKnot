@@ -7,12 +7,18 @@ and later waves do not start, otherwise the failed devices are rolled back and t
 A device that cannot be reached after its change waits for its timer and is checked against the copy.
 A post-check that depends on a device not yet in its target state is skipped and made once more after
 the last wave; what that final check finds is only reported.
+
+Injected faults, for trials of the system only (DEV or DEV:KIND): postcheck fails the post-check, command
+adds a command the device rejects in the middle of the change, mgmt asks the host to cut the management
+link of the device after the change (a marker file in FAULT_MARKERS) until its revert timer fires.
 """
 
 from __future__ import annotations
 
+import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 from nornir.core.task import Result, Task
 
@@ -30,10 +36,33 @@ PLANNED = "planned"
 UNCHANGED, CONFIRMED, ROLLED_BACK, NEEDS_INTERVENTION = "unchanged", "confirmed", "rolled_back", "needs_intervention"
 UNREACHABLE, NOT_STARTED, PLANNED_CHANGE, FAILED = "unreachable", "not_started", "planned", "failed"
 POSTCHECK_TRIES, POSTCHECK_DELAY = 4, 5
+FAULTS = ("postcheck", "command", "mgmt")
+BAD_COMMAND = {"ios": "agnoknot-injected-fault", "routeros": "/agnoknot-injected-fault",
+               "linux": "agnoknot-injected-fault"}
+FAULT_MARKERS = Path(os.environ.get("AGNOKNOT_FAULT_MARKERS", "/work/logs/faults/markers"))
+CUT_WAIT = 5  # seconds the host has to cut the management link after the marker
 
 clock = time.monotonic
 sleep = time.sleep  # waiting for revert timers
 pause = time.sleep  # between post-check attempts
+
+
+def faults(inject) -> dict[str, str]:
+    """Device -> kind of injected fault, from DEV (post-check) or DEV:KIND."""
+    result = {}
+    for item in inject:
+        name, _, kind = item.partition(":")
+        if (kind or "postcheck") not in FAULTS:
+            raise ValueError(f"Unknown kind of fault in {item}: use one of {', '.join(FAULTS)}")
+        result[name] = kind or "postcheck"
+    return result
+
+
+def cut_management(name: str, seconds: float) -> None:
+    """Ask the host to cut the management link of the device for `seconds` and give it time to do so."""
+    FAULT_MARKERS.mkdir(parents=True, exist_ok=True)
+    (FAULT_MARKERS / f"{name}.mgmt").write_text(f"{max(seconds, 0):.0f}\n")
+    pause(CUT_WAIT)
 
 
 def split(model: Model, names: list[str], size: int) -> list[list[str]]:
@@ -94,6 +123,7 @@ def _parallel(model: Model, names: list[str], workers: int, fn) -> dict[str, Exc
 def deploy(model: Model, names: list[str], creds: Credentials, size: int = 3, threshold: float = 0.34,
            timeout: int = 300, inject: set[str] = frozenset(), dry_run: bool = False) -> Deployment:
     """Deploy the reference to the devices wave by wave; with dry_run only plan the commands."""
+    inject = faults(inject)
     runs = {n: DeviceRun(n, model.devices[n].platform) for n in names}
     waves = split(model, names, size)
     result = Deployment(PLANNED if dry_run else DEPLOYED, waves, runs, {"waves": [], "rollback": 0.0})
@@ -172,13 +202,20 @@ def _wave(model, wave: list[DeviceRun], creds, threshold, timeout, inject, dry_r
             run.deadline = clock() + revert.timer_seconds(dev.platform, timeout)
             run.errors += revert.protect(conn, run.plan, timeout)
             if not run.errors:  # never change a device without its timer
-                run.errors += revert.apply(conn, run.plan, timeout)
+                plan = run.plan
+                if inject.get(name) == "command":
+                    half = (len(plan.commands) + 1) // 2
+                    plan = replace(plan, commands=[*plan.commands[:half], BAD_COMMAND[dev.platform],
+                                                   *plan.commands[half:]])
+                run.errors += revert.apply(conn, plan, timeout)
+        if inject.get(name) == "mgmt" and not run.errors:
+            cut_management(name, run.deadline - clock())
 
     def check(name):
         run = by_name[name]
         run.skipped = device.waiting(model, model.devices[name], ready | in_target)
         run.errors += _postcheck(model, name, creds, run.skipped)
-        if name in inject:
+        if inject.get(name) == "postcheck":
             run.errors.append("injected fault")
 
     by_name = {r.name: r for r in wave}

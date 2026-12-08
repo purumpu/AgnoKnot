@@ -67,7 +67,7 @@ def test_lab_critical_links(lab):
 
 
 def test_lab_server_link_down(lab):
-    """Shutting the only link to srv1 is blocked by C1 (scenario 1)."""
+    """Shutting the only link to srv1 is blocked by C1."""
     delta = Delta(Phi=[AttrChange("interface", device="dist1", interface="ether4", set={"enabled": False})])
     report = preflight(lab, delta)
     assert report.failed() == {"C1"}
@@ -75,7 +75,7 @@ def test_lab_server_link_down(lab):
 
 
 def test_lab_routeros_stp_off(lab):
-    """Disabling STP on the RouterOS bridge in the ring is blocked by C2 (scenario 2)."""
+    """Disabling STP on the RouterOS bridge in the ring is blocked by C2."""
     delta = Delta(Phi=[AttrChange("device", device="dist1", set={"stp": {"mode": "none"}})])
     report = preflight(lab, delta)
     assert report.failed() == {"C2"}

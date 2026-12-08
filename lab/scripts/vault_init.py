@@ -5,8 +5,9 @@ Only https: the certificate of Vault is verified by the lab CA LAB_SECRETS_DIR/t
 The unseal key and the root token are written to LAB_SECRETS_DIR/vault-init.json (mode 600)
 and are never printed. On later runs the saved file is used to unseal. The root token is used
 only here: it enables kv v2 and AppRole, writes the policies of lab/vault/policies and one AppRole
-per role; role_id and secret_id go to LAB_SECRETS_DIR/approle/<role>/ (mode 600). Every step is
-idempotent. Only the standard library is used.
+per role; role_id and secret_id go to LAB_SECRETS_DIR/approle/<role>/ (mode 600). It also enables the
+file audit device: every request and response goes to audit.log in the Vault storage (vault-data, outside
+the repository), with tokens and secrets as HMAC. Every step is idempotent. Only the standard library is used.
 """
 
 import json
@@ -24,6 +25,7 @@ POLICIES = Path(__file__).resolve().parent.parent / "vault" / "policies"
 ROLES = ("engineer", "scheduler", "auditor")
 TOKEN_TTL = "15m"  # token_ttl and token_max_ttl of every AppRole
 CA = "tls/ca.crt"  # in LAB_SECRETS_DIR
+AUDIT_LOG = "/vault/file/audit.log"  # vault-data inside the Vault container
 context: ssl.SSLContext | None = None
 
 
@@ -59,7 +61,7 @@ def role_body(role: str) -> dict:
 
 
 def configure(addr: str, token: str, secrets: str, owner: str | None) -> list[str]:
-    """Enable kv v2 and AppRole, write policies and roles, save role_id and secret_id; return errors."""
+    """Enable the audit log, kv v2 and AppRole, write policies and roles, save role_id and secret_id; return errors."""
     errors = []
 
     def put(path: str, body: dict, ok=(200, 204)) -> dict:
@@ -68,6 +70,9 @@ def configure(addr: str, token: str, secrets: str, owner: str | None) -> list[st
             errors.append(f"{path}: HTTP {code}")
         return result
 
+    audit = call(f"{addr}/v1/sys/audit", token=token)[1]
+    if "file/" not in audit.get("data", audit):
+        put("sys/audit/file", {"type": "file", "options": {"file_path": AUDIT_LOG}})
     if "secret/" not in call(f"{addr}/v1/sys/mounts", token=token)[1].get("data", {}):
         put("sys/mounts/secret", {"type": "kv", "options": {"version": "2"}})
     if "approle/" not in call(f"{addr}/v1/sys/auth", token=token)[1].get("data", {}):

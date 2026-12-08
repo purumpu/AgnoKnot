@@ -127,6 +127,13 @@ def test_role_without_journal_access_is_refused_and_recorded(vault, tmp_path, ro
     assert (record["role"], record["result"]) == (role, "denied") and vault.tokens == {}
 
 
+def test_token_whose_role_cannot_be_read_is_revoked(vault, tmp_path):
+    vault.roles["auditor"] = ("role-auditor", "secret-auditor", ["agnoknot-auditor", "agnoknot-engineer"])
+    result = run("journal", "show", *opts(vault, tmp_path, "auditor"))
+    assert result.exit_code == cli.VAULT and "exactly one" in result.output
+    assert vault.logins == 1 and vault.tokens == {}
+
+
 def test_unavailable_vault_exits_with_3_and_is_recorded(vault, tmp_path):
     vault.up = False
     result = run("journal", "show", *opts(vault, tmp_path, "auditor"))

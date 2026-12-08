@@ -1,3 +1,3 @@
-# 4.5, scenario 1: the only link to the Linux server v5 is shut down.
+# Five-node example: the only link to the Linux server v5 is shut down.
 attributes:
   - {device: v4, interface: ether3, set: {enabled: false}}

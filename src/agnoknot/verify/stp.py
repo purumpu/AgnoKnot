@@ -1,4 +1,4 @@
-"""Spanning tree analysis of VLAN subgraphs (report, 4.4)."""
+"""Spanning tree analysis of VLAN subgraphs."""
 
 from __future__ import annotations
 
@@ -24,13 +24,13 @@ def B(G: nx.MultiGraph) -> set[str]:
 
 
 def E_cyc(G_w: nx.MultiGraph) -> set[str]:
-    """Cyclic edges (4.10): E_w minus B(G_w)."""
+    """Cyclic edges E_w^cyc: E_w minus the bridges B(G_w)."""
     bridges = B(G_w)
     return {k for _, _, k in G_w.edges(keys=True) if k not in bridges}
 
 
 def V_cyc(G_w: nx.MultiGraph) -> set[str]:
-    """Cyclic nodes (4.10): nodes incident to an edge of E_w^cyc."""
+    """Cyclic nodes V_w^cyc: nodes incident to an edge of E_w^cyc."""
     cyc = E_cyc(G_w)
     return {n for u, v, k in G_w.edges(keys=True) if k in cyc for n in (u, v)}
 
@@ -42,8 +42,8 @@ def rings(G_w: nx.MultiGraph) -> list[nx.MultiGraph]:
     return [R.subgraph(c) for c in nx.connected_components(R)]
 
 
-def violations_4_14(model: Model, w: int, G_w: nx.MultiGraph) -> set[str]:
-    """Nodes of V_w^cyc with sigma_w(v) = 0, i.e. violations of condition (4.14)."""
+def unprotected_ring_nodes(model: Model, w: int, G_w: nx.MultiGraph) -> set[str]:
+    """Nodes of V_w^cyc with sigma_w(v) = 0: ring nodes that do not run STP for VLAN w."""
     return {v for v in V_cyc(G_w) if not model.sigma(w, v)}
 
 
@@ -64,7 +64,7 @@ def stp_domain(model: Model, w: int, G_w: nx.MultiGraph) -> nx.MultiGraph:
 
 
 def spanning_tree(model: Model, w: int, G_w: nx.MultiGraph) -> SpanningTree:
-    """Root election (4.11) and shortest root paths (4.12) in every component of the STP domain."""
+    """Root election and shortest root paths in every component of the STP domain."""
     dom = stp_domain(model, w, G_w)
     tree = SpanningTree(w)
     for comp in sorted(nx.connected_components(dom), key=lambda c: min(b(model, v) for v in c)):

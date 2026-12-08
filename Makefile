@@ -23,6 +23,7 @@ TOPO       := lab/agnoknot.clab.yml
 SCALE_TOPO := lab/agnoknot-scale.clab.yml
 LOGS       := lab/logs
 VAULT_ADDR := https://10.255.0.5:8200
+SCALE_VAULT_ADDR := https://10.255.1.5:8200
 VAULT_UID  ?= 100
 STAMP       = $(shell date +%Y%m%d-%H%M%S)
 # Role of the caller for commands that log in to Vault: engineer, scheduler or auditor.
@@ -47,7 +48,7 @@ endef
 
 .PHONY: lab-secrets lab-build lab-isolate lab-unisolate lab-up lab-provision lab-down lab-check \
 	lab-collect lab-show lab-deploy lab-rollback lab-drift lab-report lab-journal test-lab lab-scale-up lab-scale-down \
-	secrets-present vault-data
+	secrets-present vault-data exp-coverage exp-extensibility exp-journal exp-security exp-faults exp-drift exp-deploy exp-compat
 
 lab-secrets:
 	lab/scripts/secrets.sh $(LAB_SECRETS)
@@ -81,6 +82,10 @@ vault-data:
 	chmod 700 $(LAB_SECRETS)/approle
 
 lab-up: secrets-present vault-data lab-isolate
+	@if [ -n "$$(docker ps -q --filter label=containerlab=agnoknot-scale)" ]; then \
+		echo "The scale topology is running: stop it with 'sudo make lab-scale-down' (both use one Vault storage)."; \
+		exit 1; \
+	fi
 	@mkdir -p $(LOGS)
 	containerlab deploy -t $(TOPO)
 	$(MAKE) --no-print-directory lab-provision
@@ -161,13 +166,79 @@ lab-journal:
 test-lab:
 	$(call system,test-lab,python -m pytest -p no:cacheprovider -m lab tests/test_stand.py $(ARGS))
 
-lab-scale-up: secrets-present lab-isolate
-	@if [ -z "$(FORCE)" ] && [ -n "$$(docker ps -q --filter label=containerlab=agnoknot)" ]; then \
-		echo "The working topology is running: stop it with 'sudo make lab-down' or set FORCE=1."; exit 1; \
+# Vault of the scale lab uses the storage of the working lab, so the working lab must be stopped.
+lab-scale-up: secrets-present vault-data lab-isolate
+	@if [ -n "$$(docker ps -q --filter label=containerlab=agnoknot)" ]; then \
+		echo "The working topology is running: stop it with 'sudo make lab-down' (both use one Vault storage)."; \
+		exit 1; \
 	fi
 	@mkdir -p $(LOGS)
 	containerlab deploy -t $(SCALE_TOPO)
-	@$(call provision,clab-agnoknot-scale-agnoknot,scale,)
+	python3 lab/scripts/vault_init.py $(SCALE_VAULT_ADDR) $(LAB_SECRETS) $(LAB_OWNER)
+	@$(call provision,clab-agnoknot-scale-agnoknot,scale,vault)
 
 lab-scale-down:
 	containerlab destroy -t $(SCALE_TOPO) --cleanup
+
+# Experiments. Each writes CSV to experiments/results/ and a figure to experiments/figures/.
+# Targets without the lab run as the ordinary user: make exp-coverage.
+PY := .venv/bin/python
+
+exp-coverage:
+	$(PY) experiments/coverage/run.py
+	$(PY) experiments/coverage/plot.py
+
+# VyOS added in a temporary copy of the working tree; the repository is not changed.
+exp-extensibility:
+	$(PY) experiments/extensibility/run.py
+	$(PY) experiments/extensibility/plot.py
+
+# Tampering with a copy of lab/logs/journal.jsonl (synthetic journal if there is none).
+exp-journal:
+	$(PY) experiments/journal/run.py
+	$(PY) experiments/journal/plot.py
+
+# Root, on the working lab in sync with HEAD (after lab-deploy). 11 scenarios x 5 repeats, about 4 hours.
+# Uses its own journal and reports in lab/logs/faults/. A trial: sudo make exp-faults ARGS="--repeats 1 ios:postcheck"
+exp-faults: secrets-present
+	-$(PY) experiments/faults/run.py $(ARGS)
+	-$(PY) experiments/faults/plot.py
+	chown -R $(LAB_OWNER): experiments/results experiments/figures $(LOGS)
+
+# Root, working lab in sync with HEAD. 24 manual changes, each audited, undone and audited again: about 15 min.
+# Uses its own journal and reports in lab/logs/drift-exp/. Only some changes: ARGS="core1" or ARGS="'sw1 VLAN'"
+exp-drift: secrets-present
+	-docker exec $(APPROLE) $(SRC) clab-agnoknot-agnoknot python /work/repo/experiments/drift/run.py $(ARGS) \
+		> experiments/results/drift.csv
+	-$(PY) experiments/drift/plot.py
+	chown -R $(LAB_OWNER): experiments/results experiments/figures $(LOGS)
+
+# Root, scale lab running (sudo make lab-down; sudo make lab-scale-up). N 10/25/50 x k 1/5/10/25/50 x 5 repeats,
+# B and back to A each time: about 3 hours. Own journal in lab/logs/scale/.
+# A trial: sudo make exp-deploy ARGS="--repeats 1 --n 10 --k 5"
+exp-deploy: secrets-present
+	-$(PY) experiments/deploy/run.py $(ARGS)
+	-$(PY) experiments/deploy/plot.py
+	chown -R $(LAB_OWNER): experiments/results experiments/figures $(LOGS)
+
+# Without root, after test-lab and exp-faults: reads the journals and reports in lab/logs/ and lab/logs/faults/.
+# SINCE leaves out older records (the runs of development): make exp-compat SINCE=2026-12-09
+exp-compat:
+	$(PY) experiments/compat/run.py $(if $(SINCE),--since $(SINCE))
+	$(PY) experiments/compat/plot.py
+
+# Root, on the working lab, after the other experiments: the scan covers the logs of a full cycle.
+# A drift audit as scheduler gives a real operation whose token is followed in the audit log of Vault;
+# tokens.py checks TTL, access and revocation for every role. TTL_WAIT=1 also lets a token expire (+16 min).
+# Steps go on after a failure ('-') so that every result is written; read the output for errors.
+# sudo make exp-security
+exp-security: SINCE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+exp-security: secrets-present
+	-$(MAKE) --no-print-directory lab-drift ROLE=scheduler
+	-docker exec $(SRC) clab-agnoknot-agnoknot python /work/repo/experiments/security/tokens.py \
+		$(if $(TTL_WAIT),--ttl-wait) > experiments/results/security_checks.csv
+	-cat experiments/results/security_checks.csv
+	-$(PY) experiments/security/audit.py $(LAB_SECRETS)/vault-data/audit.log --since $(SINCE)
+	-$(PY) experiments/security/scan.py $(LAB_SECRETS)
+	-$(PY) experiments/security/plot.py
+	chown -R $(LAB_OWNER): experiments/results experiments/figures $(LOGS)

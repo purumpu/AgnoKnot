@@ -1,0 +1,283 @@
+"""Helpers of the experiment scripts in experiments/."""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).parent.parent
+
+
+def experiment(name: str, script: str = "run"):
+    path = ROOT / "experiments" / name / f"{script}.py"
+    spec = importlib.util.spec_from_file_location(f"{name}_{script}", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up there
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_coverage_is_summed_per_module_with_a_total():
+    cov = experiment("coverage")
+    files = {
+        "src/agnoknot/deploy/waves.py": (100, 10),
+        "src/agnoknot/deploy/device.py": (50, 0),
+        "src/agnoknot/model/loader.py": (40, 4),
+        "src/agnoknot/__init__.py": (0, 0),
+    }
+    report = {"files": {p: {"summary": {"num_statements": s, "missing_lines": m}} for p, (s, m) in files.items()}}
+    assert cov.by_module(report) == [
+        {"module": "model", "files": 1, "statements": 40, "missed": 4, "coverage_pct": "90.0"},
+        {"module": "deploy", "files": 2, "statements": 150, "missed": 10, "coverage_pct": "93.3"},
+        {"module": "total", "files": 4, "statements": 190, "missed": 14, "coverage_pct": "92.6"},
+    ]
+
+
+def test_test_counts_come_from_the_junit_report():
+    cov = experiment("coverage")
+    junit = ('<testsuites><testsuite name="pytest" tests="12" skipped="2" failures="1" errors="0">'
+             '</testsuite></testsuites>')
+    assert cov.summary(junit) == {"passed": 9, "skipped": 2, "failed": 1, "errors": 0}
+
+
+def test_vyos_is_added_to_the_schema_and_the_example_model(monkeypatch):
+    """The patched schema admits wan1 on VyOS, and the VyOS template renders it."""
+    import json
+
+    import jsonschema
+    import yaml
+    from jinja2 import Environment, FileSystemLoader, StrictUndefined
+
+    from agnoknot.model import loader, parse_model
+    from agnoknot.render.context import device_context
+
+    ext = experiment("extensibility")
+    schema = json.loads(ext.schema_with_vyos((ROOT / "src/agnoknot/model/schema.json").read_text()))
+    data = loader.read_yaml(ROOT / "inventory")
+    data["devices"] = yaml.safe_load(ext.devices_with_vyos((ROOT / "inventory/devices.yaml").read_text()))["devices"]
+    patched = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
+    monkeypatch.setattr(loader, "validator", lambda: patched)
+    model = parse_model(data)
+    assert model.devices["wan1"].platform == "vyos" and model.devices["wan1"].management.netmiko == "vyos"
+    env = Environment(loader=FileSystemLoader(ROOT / "experiments/extensibility/vyos"), undefined=StrictUndefined,
+                      trim_blocks=True, lstrip_blocks=True)
+    env.globals["fail"] = lambda message: (_ for _ in ()).throw(ValueError(message))
+    text = env.get_template("config.j2").render(device_context(model, "wan1"))
+    assert ext.EDITED[0] in text and "set protocols static route '10.0.0.0/16' next-hop '172.16.0.1'" in text
+
+
+def test_extensibility_diff_is_counted_per_module():
+    ext = experiment("extensibility")
+    rows = ext.numstat("7\t2\tsrc/agnoknot/model/schema.json\n42\t0\tsrc/agnoknot/render/templates/vyos/config.j2\n"
+                       "89\t0\tinventory-vyos/devices.yaml\n")
+    assert [(r["area"], r["added"], r["deleted"]) for r in rows] == [
+        ("model", 7, 2), ("render", 42, 0), ("inventory-vyos", 89, 0)]
+
+
+def test_dry_run_must_show_exactly_the_two_manual_changes():
+    ext = experiment("extensibility")
+    current = ext.manual_changes(f"set system host-name 'wan1'\n{ext.EDITED[0]}\n")
+    assert ext.EDITED[1] in current and current.endswith(ext.ADDED + "\n")
+    good = f"wan1: +2 -1 delta=0.2\n--- a\n+++ b\n-{ext.ADDED}\n-{ext.EDITED[1]}\n+{ext.EDITED[0]}\n"
+    assert ext.found_exactly(good)
+    assert not ext.found_exactly(good + "-set service ssh\n")
+    assert not ext.found_exactly(good.replace("+2 -1", "+3 -1"))
+
+
+def test_places_of_deploy_for_a_new_platform_are_found_in_the_code():
+    ext = experiment("extensibility")
+    gaps = ext.deploy_gaps()
+    assert {g["kind"] for g in gaps} == {"reading", "post-check", "line removal", "auto-revert"}
+    for g in gaps:
+        line = (ROOT / g["file"]).read_text().splitlines()[g["line"] - 1]
+        assert g["place"] in line
+
+
+def test_every_tampering_of_the_journal_is_judged_against_the_chain():
+    """Found at the expected number; only the last record removed or rehashed is not found by the chain."""
+    jr = experiment("journal")
+    records = jr.synthetic(5)
+    assert jr.journal.verify(records) is None
+    rows = [jr.trial(records, kind, i) for kind in jr.KINDS for i in range(5 - (kind == "swap"))]
+    assert all(r["detected"] == bool(r["expected"]) and r["reported"] == r["expected"] for r in rows)
+    totals = {t["kind"]: t for t in jr.summary(rows)}
+    assert (totals["edit"]["detected"], totals["swap"]["detected"]) == (5, 4)
+    assert totals["remove"]["missed_positions"] == totals["rehash"]["missed_positions"] == "5"
+    assert jr.trial(records, "rehash", 1)["reported"] == 3
+
+
+def audit_line(time, kind, path, client_token="", auth=None, error=None):
+    import json
+
+    entry = {"time": time, "type": kind, "request": {"path": path, "client_token": client_token}}
+    if auth:
+        entry["response"] = {"auth": auth}
+    if error:
+        entry["error"] = error
+    return json.dumps(entry)
+
+
+def test_tokens_are_followed_through_the_vault_audit_log():
+    audit = experiment("security", "audit")
+    login = {"client_token": "hmac-sha256:aa", "token_ttl": 900, "metadata": {"role_name": "scheduler"}}
+    lines = [
+        audit_line("2026-12-08T10:00:00.000000001Z", "response", "auth/approle/login", auth=login),
+        audit_line("2026-12-08T10:00:01Z", "response", "secret/data/lab/devices", "hmac-sha256:aa"),
+        audit_line("2026-12-08T10:00:12.5Z", "response", "auth/token/revoke-self", "hmac-sha256:aa"),
+        audit_line("2026-12-08T10:00:13Z", "response", "auth/token/lookup-self", "hmac-sha256:aa",
+                   error="permission denied"),
+        audit_line("2026-12-08T10:01:00Z", "response", "auth/approle/login",
+                   auth={**login, "client_token": "hmac-sha256:bb", "metadata": {"role_name": "auditor"}}),
+    ]
+    rows = audit.tokens(lines)
+    assert [(r["role"], r["lived_s"], r["within_limit"], r["accepted_after_revoke"], r["denied_after_revoke"])
+            for r in rows] == [("scheduler", "12.50", True, 0, 1), ("auditor", "", True, 0, 0)]
+    assert audit.tokens(lines, audit.moment("2026-12-08T10:00:30Z"))[0]["role"] == "auditor"
+
+
+def test_scan_finds_real_secret_values_and_patterns_but_never_masked_ones(tmp_path):
+    scan = experiment("security", "scan")
+    (tmp_path / "netops_password").write_text("Zx9pLm2Qw8Rt\n")
+    (tmp_path / "lab.env").write_text("LAB_INIT_USER=admin\nLAB_INIT_PASSWORD=Init-Pass-77\n")
+    (tmp_path / "approle" / "engineer").mkdir(parents=True)
+    (tmp_path / "approle" / "engineer" / "secret_id").write_text("1f2e3d4c-5b6a-7980\n")
+    secrets = scan.lab_secrets(tmp_path)
+    assert "netops private key" in secrets["unread"] and secrets["initial password of the images"] == ["Init-Pass-77"]
+    text = ("username netops secret <masked>\nx Zx9pLm2Qw8Rt y\n/user add password=\"{password}\"\n"
+            "-----BEGIN OPENSSH PRIVATE KEY-----\n")
+    assert scan.search(text, secrets) == [(2, "netops password"), (4, "pattern: private key block")]
+    found, planted = scan.control(secrets)
+    assert found == planted == 3 + len(scan.PATTERNS)
+
+
+def test_token_checks_of_every_role(monkeypatch, tmp_path):
+    from doubles import FakeVault, make_credentials
+
+    tokens = experiment("security", "tokens")
+    vault = FakeVault(make_credentials())
+    monkeypatch.setattr("agnoknot.secrets.vault.CLIENT", vault.client)
+    for role in tokens.ROLES:
+        vault.write_approle(tmp_path, role)
+    rows = [r for role in tokens.ROLES for r in tokens.check_role("https://vault", str(tmp_path), role)]
+    assert all(r["ok"] for r in rows) and vault.tokens == {}
+    assert {(r["role"], r["observed"]) for r in rows if r["check"] == "reads device credentials"} == {
+        ("engineer", True), ("scheduler", True), ("auditor", False)}
+
+
+def test_model_b_of_the_fault_experiment_changes_every_device(tmp_path):
+    import shutil
+
+    from agnoknot.drift.report import reference
+    from agnoknot.model import load_model
+    from doubles import make_credentials
+
+    faults = experiment("faults")
+    shutil.copytree(ROOT / "inventory", tmp_path / "inventory")
+    devices = tmp_path / "inventory" / "devices.yaml"
+    devices.write_text(faults.model_b(devices.read_text()))
+    a, b, key = load_model(ROOT / "inventory"), load_model(tmp_path / "inventory"), make_credentials().public_key
+    assert all(reference(a, n, key) != reference(b, n, key) for n in a.devices)
+    from agnoknot.deploy.waves import split
+
+    faulty = {f.partition(":")[0] for fs in faults.SCENARIOS.values() for f in fs}
+    assert faulty <= set(a.devices) and {d.platform for n, d in a.devices.items() if n in faulty} == {
+        "ios", "routeros", "linux"}
+    first = split(a, sorted(a.devices), faults.WAVE)[0]
+    assert set(faults.SCENARIOS["isolation:3"]) == set(first) and set(faults.SCENARIOS["isolation:1"]) < set(first)
+    assert 1 / len(first) <= faults.THRESHOLD < 3 / len(first)
+
+
+def test_device_state_after_a_faulty_deployment_is_judged_by_two_drifts():
+    faults = experiment("faults")
+    assert [faults.state(*d) for d in [(0.2, 0.0), (0.0, 0.2), (0.1, 0.2), (None, 0.0)]] == [
+        "target", "previous", "other", "unknown"]
+    assert (faults.expected("sw1", {"sw1"}, False), faults.expected("br1", {"sw1"}, False),
+            faults.expected("br1", {"sw1"}, True)) == ("previous", "target", "previous")
+    rows = [{"scenario": "ios:mgmt", "faulty": True, "state": "previous", "expected": "previous"},
+            {"scenario": "ios:mgmt", "faulty": False, "state": "target", "expected": "target"},
+            {"scenario": "ios:mgmt", "faulty": False, "state": "other", "expected": "target"}]
+    assert faults.summary(rows) == [
+        {"scenario": "ios:mgmt", "devices": "faulty", "results": 1, "as_expected": 1,
+         "target": 0, "previous": 1, "other": 0, "unknown": 0},
+        {"scenario": "ios:mgmt", "devices": "other", "results": 2, "as_expected": 1,
+         "target": 1, "previous": 0, "other": 1, "unknown": 0}]
+
+
+def test_drift_changes_cover_every_kind_with_the_level_of_the_requirement():
+    from agnoknot.model import load_model
+
+    drift = experiment("drift")
+    model = load_model(ROOT / "inventory")
+    changes = drift.changes()
+    assert {c.kind for c in changes} == set(drift.EXPECTED)
+    assert all(c.device in model.devices and c.apply and c.undo for c in changes)
+    platforms = {c.kind: set() for c in changes}
+    for c in changes:
+        platforms[c.kind].add(model.devices[c.device].platform)
+    assert platforms["addressing"] == platforms["routes"] == platforms["description"] == {"ios", "routeros", "linux"}
+    assert drift.key_hash() != drift.key_hash() and len(drift.key_hash()) == 64
+
+
+def test_drift_change_is_sent_as_typed_and_judged_by_the_report():
+    drift = experiment("drift")
+
+    class Conn:
+        sent = []
+
+        def config_mode(self):
+            self.sent.append("conf t")
+
+        def exit_config_mode(self):
+            self.sent.append("end")
+
+        def send_command_timing(self, line):
+            self.sent.append(line)
+            return "Do you want to continue? [confirm]" if line.startswith("no username") else ""
+
+    conn = Conn()
+    drift.send(conn, "ios", ("no username drift-test",))
+    assert conn.sent == ["conf t", "no username drift-test", "", "end"]
+    change = drift.changes()[0]
+    device = {"level": "critical", "delta": 0.02, "findings": [
+        {"side": "+", "level": "critical", "line": "username drift-test privilege 1 nopassword"}]}
+    row = drift.judge(change, "ios", device, [], 3.1, {"findings": []})
+    assert (row["expected"], row["found"], row["ok"], row["plus"], row["minus"], row["restored"]) == (
+        "critical", "critical", True, 1, 0, True)
+    row = drift.judge(change, "ios", {"error": "timeout", "findings": []}, [], 3.1, {"error": "timeout"})
+    assert (row["found"], row["ok"], row["restored"]) == ("not audited", False, False)
+
+
+def test_deployment_time_is_predicted_from_the_smallest_n_with_waves_of_k():
+    exp = experiment("deploy")
+    assert exp.plan([10, 25], [1, 25], 2) == [(10, 1, 1), (10, 1, 2), (25, 1, 1), (25, 1, 2), (25, 25, 1), (25, 25, 2)]
+    text = (ROOT / "inventory-scale" / "devices.yaml").read_text()
+    assert exp.model_b(text).count(" rev B") == text.count("description: ") and exp.devices(2) == ["frr01", "frr02"]
+
+    def run(n, k, wave, t0=2.0):
+        waves = [wave] * -(-n // k)
+        return {"n": n, "k": k, "result": "deployed", "t0_s": t0, "waves_s": waves, "total_s": t0 + sum(waves)}
+
+    rows = exp.predicted([run(10, 5, 6.0), run(10, 5, 6.0), run(50, 5, 6.6), run(50, 50, 9.0)])
+    assert [(r["n"], r["k"], r["basis"], r["model_s"], r["measured_median_s"]) for r in rows] == [
+        (10, 5, "fitted", 14.0, 14.0), (50, 5, "predicted", 62.0, 68.0), (50, 50, "fitted", 11.0, 11.0)]
+    assert rows[1]["error_pct"] == 9.7
+
+
+def test_compatibility_is_counted_per_platform_from_the_journal():
+    compat = experiment("compat")
+    platform_of = compat.platforms()
+    assert platform_of["sw1"] == "Cisco IOS XE (IOL L2)" and platform_of["br1"] == "MikroTik RouterOS 7 (CHR)"
+    assert "lan1" not in platform_of and "vault" not in platform_of and len(platform_of) == 9
+    records = [
+        {"operation": "dry-run", "outcome": {"core1": {"status": "planned", "errors": []},
+                                             "srv1": {"status": "unchanged", "errors": ["x"]}}},
+        {"operation": "deploy", "outcome": {"core1": {"status": "confirmed"}, "br1": {"status": "rolled_back"},
+                                            "srv1": {"status": "unreachable"}, "sw1": {"status": "not_started"}}},
+        {"operation": "drift", "report": "r1"}, {"operation": "drift", "report": "missing"},
+    ]
+    reports = {"r1": {"devices": [{"device": "core1", "error": None}, {"device": "br1", "error": "timeout"}]}}
+    rows = {r["platform"]: r for r in compat.tally(records, reports, platform_of)}
+    ios, chr_, frr = rows["Cisco IOS XE (IOL L3)"], rows["MikroTik RouterOS 7 (CHR)"], rows["Linux + FRR"]
+    assert (ios["devices"], ios["dry_run_ok"], ios["deploy_ok"], ios["audit_ok"], ios["audit_total"]) == (2, 1, 1, 1, 1)
+    assert (chr_["deploy_rolled_back"], chr_["audit_ok"], chr_["audit_total"]) == (1, 0, 1)
+    assert (frr["dry_run_ok"], frr["dry_run_total"], frr["deploy_failed"]) == (0, 1, 1)
+    assert rows["Cisco IOS XE (IOL L2)"]["deploy_failed"] == 0

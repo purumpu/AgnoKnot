@@ -1,4 +1,4 @@
-"""Change Delta = (E+, E-, Phi) and its application to the model (report, 4.5)."""
+"""Change Delta = (E+, E-, Phi) and its application to the model."""
 
 from __future__ import annotations
 

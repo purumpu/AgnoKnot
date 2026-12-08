@@ -31,7 +31,7 @@ def test_physical_graph_keeps_parallel_links():
 
 
 def test_vlan_graph_of_example(five_nodes_data):
-    """G_w by (4.2) contains the four ring links of VLAN 10 and mu = 1."""
+    """G_w contains the four ring links of VLAN 10 and mu = 1."""
     m = parse_model(five_nodes_data)
     assert W(m) == [10]
     G_w = vlan_graph(m, 10)

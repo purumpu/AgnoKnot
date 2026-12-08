@@ -68,7 +68,7 @@ sudo make lab-provision   # лише кроки після deploy на запу�
 sudo make lab-check       # ізоляція і SSH на всіх вузлах, ізоляція lan1 -> lab/logs/check-*.log
 sudo make lab-down
 
-sudo make lab-scale-up    # не запускається, якщо працює робоча топологія (FORCE=1 — обійти)
+sudo make lab-scale-up    # не запускається, якщо працює робоча топологія: Vault обох стендів має одне сховище
 sudo make lab-scale-down
 sudo make lab-unisolate   # прибрати таблицю nftables
 ```
