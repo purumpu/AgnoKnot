@@ -137,9 +137,11 @@ class Lab:
 class Cutter(threading.Thread):
     """Cuts the management link of a device when the system leaves a marker, for the seconds it asks."""
 
-    def __init__(self):
+    def __init__(self, markers: Path):
         super().__init__(daemon=True)
-        self.seen: dict[str, float] = {}
+        self.markers = markers
+        # Markers left by earlier runs are not new: only a marker written after the start cuts a link.
+        self.seen = {m.name: m.stat().st_mtime for m in markers.glob("*.mgmt")} if markers.is_dir() else {}
         self.cuts: list[dict] = []
         self.stop = threading.Event()
 
@@ -148,9 +150,8 @@ class Cutter(threading.Thread):
                     "--loss", str(loss)], check=False).returncode
 
     def run(self) -> None:
-        markers = LOGS / "markers"
         while not self.stop.is_set():
-            for marker in sorted(markers.glob("*.mgmt")) if markers.is_dir() else []:
+            for marker in sorted(self.markers.glob("*.mgmt")) if self.markers.is_dir() else []:
                 if self.seen.get(marker.name) == marker.stat().st_mtime:
                     continue
                 self.seen[marker.name] = marker.stat().st_mtime
@@ -190,7 +191,7 @@ def main(argv: list[str]) -> int:
     out.mkdir(parents=True, exist_ok=True)
     RESULTS.mkdir(parents=True, exist_ok=True)
     lab = Lab(f"/tmp/exp-faults-{stamp}")
-    cutter = Cutter()
+    cutter = Cutter(LOGS / "markers")
     cutter.start()
     runs, devices = [], []
     try:

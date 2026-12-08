@@ -6,6 +6,8 @@ inverse script agnoknot-undo.rsc and a scheduler; FRR — copy of the configurat
 removes the lines the change added (one vtysh call each, so a line a partial change never added does not
 stop the rest) and a background job that runs the script, then reloads the copy with frr-reload, which
 brings back what the change removed. The command that starts the job has the same length for any change.
+The job acts only while a file beside the copy holds the token of its change: confirmation and an immediate
+rollback overwrite the token first, then stop the job by its process group.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 import io
 import math
 import re
+import secrets
 import shlex
 
 import paramiko
@@ -28,6 +31,7 @@ TIMER = "agnoknot-revert"
 FRR_PRE = f"/home/netops/{PRE}.conf"
 FRR_PID = "/home/netops/agnoknot-timer.pid"
 FRR_UNDO = "/home/netops/agnoknot-undo.sh"
+FRR_ARMED = "/home/netops/agnoknot-armed"
 FRR_RELOAD = "sudo /usr/lib/frr/frr-reload.py --reload"
 # Seconds to wait after the timer before checking an unreachable device.
 MARGIN = 30
@@ -83,9 +87,12 @@ def protect(conn, p: Plan, seconds: int) -> list[str]:
     if p.platform == "linux":
         out = conn.send_command(f"vtysh -c 'show running-config' > {FRR_PRE}")
         upload(conn, FRR_UNDO, _frr_undo(p))  # always written: an older script never runs for this change
-        timer = f"sleep {seconds}; sh {FRR_UNDO}; {FRR_RELOAD} {FRR_PRE}"
-        out += conn.send_command(f"nohup setsid sh -c {shlex.quote(timer)} > /dev/null 2>&1 < /dev/null & "
-                                 f"echo $! > {FRR_PID}")
+        token = secrets.token_hex(8)
+        out += conn.send_command(f"echo {token} > {FRR_ARMED}")
+        # $! of the shell is not the job: setsid forks when it leads a process group; the job writes its own pid.
+        timer = (f"echo $$ > {FRR_PID}; sleep {seconds}; grep -qx {token} {FRR_ARMED} || exit 0; "
+                 f"sh {FRR_UNDO}; {FRR_RELOAD} {FRR_PRE}")
+        out += conn.send_command(f"nohup setsid sh -c {shlex.quote(timer)} > /dev/null 2>&1 < /dev/null &")
         return _errors("linux", out)
     return []
 
@@ -109,9 +116,16 @@ def confirm(conn, p: Plan) -> list[str]:
         return _errors("ios", out)
     if p.platform == "routeros":
         return _errors("routeros", conn.send_command(f"/system scheduler remove [find name={TIMER}]", cmd_verify=False))
-    out = conn.send_command(f"kill $(cat {FRR_PID})")
+    out = _frr_disarm(conn)
     conn.send_command("vtysh -c 'write memory'")
     return _errors("linux", out)
+
+
+def _frr_disarm(conn) -> str:
+    """Overwrite the token, so the job does nothing even if it still runs, then stop the job and its sleep."""
+    out = conn.send_command(f"echo disarmed > {FRR_ARMED}")
+    conn.send_command(f"kill -- -$(cat {FRR_PID})")  # nothing to stop once the job has ended
+    return out
 
 
 def revert_now(conn, p: Plan) -> list[str]:
@@ -122,7 +136,7 @@ def revert_now(conn, p: Plan) -> list[str]:
         out = conn.send_command(f"/system scheduler remove [find name={TIMER}]", cmd_verify=False)
         out += conn.send_command(f"/import file-name={UNDO}", cmd_verify=False)
         return _errors("routeros", out)
-    out = conn.send_command(f"kill $(cat {FRR_PID})")
+    out = _frr_disarm(conn)
     conn.send_command(f"sh {FRR_UNDO}")  # a line a partial change never added is refused: nothing to remove
     out += conn.send_command(f"{FRR_RELOAD} {FRR_PRE}")
     return _errors("linux", out)

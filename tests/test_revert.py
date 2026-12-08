@@ -1,5 +1,9 @@
 """Backup, revert timer, confirmation and rollback on each platform."""
 
+import re
+import shutil
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -86,21 +90,26 @@ def test_routeros_error_is_reported():
         "expected end of command (line 1 column 13)"]
 
 
+FRR_TIMER = re.compile(
+    r"nohup setsid sh -c 'echo \$\$ > /home/netops/agnoknot-timer\.pid; sleep (\d+); "
+    r"grep -qx ([0-9a-f]{16}) /home/netops/agnoknot-armed \|\| exit 0; sh /home/netops/agnoknot-undo\.sh; "
+    r"sudo /usr/lib/frr/frr-reload\.py --reload /home/netops/agnoknot-pre\.conf' > /dev/null 2>&1 < /dev/null &")
+FRR_DISARM = ["echo disarmed > /home/netops/agnoknot-armed", "kill -- -$(cat /home/netops/agnoknot-timer.pid)"]
+
+
 def test_frr_copy_background_reload_and_confirmation(monkeypatch):
     monkeypatch.setattr(revert, "upload", lambda conn, name, text: None)
     spy, conn = session()
     p = Plan("wan1", "linux", commands=["ip route 10.9.0.0/16 172.16.0.1"])
     assert revert.protect(conn, p, 90) == [] and revert.apply(conn, p, 90) == []
-    copy, timer, change = sent(spy)
+    copy, arm, timer, change = sent(spy)
     assert copy == "vtysh -c 'show running-config' > /home/netops/agnoknot-pre.conf"
-    assert ("sleep 90; sh /home/netops/agnoknot-undo.sh; "
-            "sudo /usr/lib/frr/frr-reload.py --reload /home/netops/agnoknot-pre.conf") in timer
-    assert timer.startswith("nohup setsid sh -c ") and timer.endswith("echo $! > /home/netops/agnoknot-timer.pid")
+    seconds, token = FRR_TIMER.fullmatch(timer).groups()
+    assert seconds == "90" and arm == f"echo {token} > /home/netops/agnoknot-armed"
     assert change == "vtysh -c 'configure terminal' -c 'ip route 10.9.0.0/16 172.16.0.1' -c end"
     revert.confirm(conn, p)
     revert.revert_now(conn, p)
-    assert sent(spy)[3:] == ["kill $(cat /home/netops/agnoknot-timer.pid)", "vtysh -c 'write memory'",
-                             "kill $(cat /home/netops/agnoknot-timer.pid)", "sh /home/netops/agnoknot-undo.sh",
+    assert sent(spy)[4:] == [*FRR_DISARM, "vtysh -c 'write memory'", *FRR_DISARM, "sh /home/netops/agnoknot-undo.sh",
                              "sudo /usr/lib/frr/frr-reload.py --reload /home/netops/agnoknot-pre.conf"]
 
 
@@ -112,10 +121,8 @@ def test_frr_timer_command_does_not_grow_with_the_change(monkeypatch, count):
     spy, conn = session()
     undo = [f"interface eth{i} > no description" for i in range(count)]
     revert.protect(conn, Plan("vpn1", "linux", undo=undo), 300)
-    timer = sent(spy)[1]
-    assert timer == ("nohup setsid sh -c 'sleep 300; sh /home/netops/agnoknot-undo.sh; sudo /usr/lib/frr/frr-reload.py "
-                     "--reload /home/netops/agnoknot-pre.conf' > /dev/null 2>&1 < /dev/null & "
-                     "echo $! > /home/netops/agnoknot-timer.pid")
+    timer = sent(spy)[2]
+    assert FRR_TIMER.fullmatch(timer) and len(timer) == 276
     assert len(timer) < 511  # width of the Netmiko terminal: a longer command wraps and its echo is not found
     script = uploads["/home/netops/agnoknot-undo.sh"].splitlines()
     assert len(script) == count and all(
@@ -126,8 +133,53 @@ def test_frr_timer_command_does_not_grow_with_the_change(monkeypatch, count):
 def test_frr_rollback_runs_the_script_before_reloading_the_copy():
     spy, conn = session()
     revert.revert_now(conn, Plan("srv1", "linux", undo=["no ip route 10.99.0.0/16 10.0.10.1"]))
-    assert sent(spy) == ["kill $(cat /home/netops/agnoknot-timer.pid)", "sh /home/netops/agnoknot-undo.sh",
+    assert sent(spy) == [*FRR_DISARM, "sh /home/netops/agnoknot-undo.sh",
                          "sudo /usr/lib/frr/frr-reload.py --reload /home/netops/agnoknot-pre.conf"]
+
+
+class Shell:
+    """Runs each command in bash with job control, as in the interactive SSH session of Netmiko."""
+
+    def send_command(self, command):
+        result = subprocess.run(["bash", "-c", "set -m; " + command], capture_output=True, text=True, timeout=10)
+        return result.stdout + result.stderr
+
+
+@pytest.fixture
+def frr_on_disk(monkeypatch, tmp_path):
+    """The FRR files in a temporary folder; the undo script and frr-reload only write to a log."""
+    log = tmp_path / "log"
+    for name, file in [("FRR_PRE", "pre.conf"), ("FRR_PID", "timer.pid"), ("FRR_UNDO", "undo.sh"),
+                       ("FRR_ARMED", "armed")]:
+        monkeypatch.setattr(revert, name, str(tmp_path / file))
+    monkeypatch.setattr(revert, "FRR_RELOAD", f"echo reload >> {log}")
+    monkeypatch.setattr(revert, "_frr_undo", lambda p: f"echo undo >> {log}\n")
+    monkeypatch.setattr(revert, "upload", lambda conn, name, text: Path(name).write_text(text))
+    return log
+
+
+def steps(log):
+    return [line.split()[0] for line in log.read_text().splitlines()] if log.exists() else []
+
+
+@pytest.mark.skipif(not shutil.which("setsid"), reason="needs setsid")
+def test_frr_timer_with_a_real_shell(frr_on_disk):
+    """Unconfirmed: the job runs the script, then the reload. Confirmed: nothing runs, even after the timer."""
+    p = Plan("srv1", "linux")
+    revert.protect(Shell(), p, 1)
+    time.sleep(2.5)
+    assert steps(frr_on_disk) == ["undo", "reload"]
+    frr_on_disk.unlink()
+    revert.protect(Shell(), p, 1)
+    time.sleep(0.3)
+    revert.confirm(Shell(), p)
+    time.sleep(2)
+    assert steps(frr_on_disk) == []
+    revert.protect(Shell(), p, 1)
+    time.sleep(0.3)
+    revert.revert_now(Shell(), p)
+    time.sleep(2)
+    assert steps(frr_on_disk) == ["undo", "reload"]
 
 
 def test_frr_rejected_command():

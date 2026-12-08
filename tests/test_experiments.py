@@ -186,6 +186,30 @@ def test_model_b_of_the_fault_experiment_changes_every_device(tmp_path):
     assert 1 / len(first) <= faults.THRESHOLD < 3 / len(first)
 
 
+def test_cutter_ignores_markers_left_by_an_earlier_run(tmp_path):
+    """A marker present at the start cuts nothing; one written later cuts the link of its device."""
+    import time
+
+    faults = experiment("faults")
+    (tmp_path / "core2.mgmt").write_text("0\n")
+    cutter = faults.Cutter(tmp_path)
+    links = []
+    cutter.netem = lambda name, loss: links.append((name, loss)) or 0
+    cutter.start()
+    try:
+        time.sleep(0.5)
+        (tmp_path / "srv1.mgmt").write_text("0\n")
+        for _ in range(50):
+            if cutter.cuts:
+                break
+            time.sleep(0.1)
+    finally:
+        cutter.stop.set()
+        cutter.join()
+    assert links == [("srv1", 100), ("srv1", 0)]
+    assert [c["device"] for c in cutter.cuts] == ["srv1"]
+
+
 def test_device_state_after_a_faulty_deployment_is_judged_by_two_drifts():
     faults = experiment("faults")
     assert [faults.state(*d) for d in [(0.2, 0.0), (0.0, 0.2), (0.1, 0.2), (None, 0.0)]] == [
