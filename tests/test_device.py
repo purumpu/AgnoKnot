@@ -227,6 +227,35 @@ def test_frr_rollback_gives_the_exact_copy():
     assert "interface eth1 > description dist1 rev B" in changed + [l for l in lines(copy) if l not in changed]
 
 
+def frr_lines(text):
+    return normalize(text, "linux", "eth0", key_hash=False, ordered=True)
+
+
+@pytest.mark.parametrize("case", ["removed description, changed address, added route", "changed description"])
+def test_frr_negations_leave_only_lines_of_the_copy(case):
+    """After the negations the device holds only lines of the copy: the reload of the copy has only to add the
+    lines the change removed or replaced, nothing to delete; adding them gives the copy line for line."""
+    data = read_yaml(ROOT / "inventory")
+    eth1 = next(d for d in data["devices"] if d["name"] == "srv1")["interfaces"][0]
+    if case == "changed description":
+        eth1["description"] = "dist1 rev B"
+        copy = running("srv1").replace("interface eth1\n", "interface eth1\n description dist1 rev A\n")
+    else:
+        eth1["ipv4"] = "10.0.10.11/24"
+        data["static_routes"].append({"device": "srv1", "prefix": "10.99.0.0/16", "next_hop": "10.0.10.1"})
+        copy = running("srv1").replace("interface eth1\n", "interface eth1\n description dist1\n")
+    target = parse_model(data)
+    p = plan(target, "srv1", copy, accounts(), CREDS)
+    changed = frr(frr_lines(copy), p.commands)
+    assert sorted(changed) == sorted(frr_lines(r.reference(target, "srv1", CREDS.public_key)))
+    undone = frr(changed, [c for u in p.undo for c in [*u.split(SEPARATOR), "exit"]])
+    assert set(undone) <= set(frr_lines(copy))
+    missing = [l for l in frr_lines(copy) if l not in undone]
+    assert missing == {"changed description": ["interface eth1 > description dist1 rev A"]}.get(
+        case, ["interface eth1 > description dist1", "interface eth1 > ip address 10.0.10.10/24"])
+    assert sorted(undone + missing) == sorted(frr_lines(copy))
+
+
 def test_ios_removes_a_description_with_its_text():
     p = plan_of("core1", running("core1").replace(" description core2\n", " description core2 rev B\n"))
     assert p.commands == ["interface Ethernet0/1", "no description core2 rev B", "description core2", "exit"]

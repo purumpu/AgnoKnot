@@ -1,5 +1,6 @@
 """Backup, revert timer, confirmation and rollback on each platform."""
 
+import os
 import re
 import shutil
 import subprocess
@@ -103,7 +104,9 @@ def test_frr_copy_background_reload_and_confirmation(monkeypatch):
     p = Plan("wan1", "linux", commands=["ip route 10.9.0.0/16 172.16.0.1"])
     assert revert.protect(conn, p, 90) == [] and revert.apply(conn, p, 90) == []
     copy, arm, timer, change = sent(spy)
-    assert copy == "vtysh -c 'show running-config' > /home/netops/agnoknot-pre.conf"
+    assert copy == ("vtysh -c 'show running-config' | sed -e '/^Building configuration/d' "
+                    "-e '/^Current configuration/d' -e '/^$/d' > /home/netops/agnoknot-pre.conf; "
+                    "grep -qx end /home/netops/agnoknot-pre.conf || echo '% incomplete copy of the configuration'")
     seconds, token = FRR_TIMER.fullmatch(timer).groups()
     assert seconds == "90" and arm == f"echo {token} > /home/netops/agnoknot-armed"
     assert change == "vtysh -c 'configure terminal' -c 'ip route 10.9.0.0/16 172.16.0.1' -c end"
@@ -145,13 +148,36 @@ class Shell:
         return result.stdout + result.stderr
 
 
+FRR_SHOWN = """Building configuration...
+
+Current configuration:
+!
+frr version 10.4.1
+frr defaults traditional
+hostname srv1
+!
+interface eth1
+ description dist1
+exit
+!
+end
+"""
+
+
 @pytest.fixture
 def frr_on_disk(monkeypatch, tmp_path):
-    """The FRR files in a temporary folder; the undo script and frr-reload only write to a log."""
+    """The FRR files in a temporary folder; vtysh prints FRR_SHOWN, the undo script and frr-reload write a log."""
     log = tmp_path / "log"
     for name, file in [("FRR_PRE", "pre.conf"), ("FRR_PID", "timer.pid"), ("FRR_UNDO", "undo.sh"),
                        ("FRR_ARMED", "armed")]:
         monkeypatch.setattr(revert, name, str(tmp_path / file))
+    monkeypatch.setattr(revert, "FRR_COPY", revert.FRR_COPY.replace("/home/netops/agnoknot-pre.conf",
+                                                                    str(tmp_path / "pre.conf")))
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "shown").write_text(FRR_SHOWN)
+    (tmp_path / "bin" / "vtysh").write_text(f"#!/bin/sh\ncat {tmp_path / 'bin' / 'shown'}\n")
+    (tmp_path / "bin" / "vtysh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
     monkeypatch.setattr(revert, "FRR_RELOAD", f"echo reload >> {log}")
     monkeypatch.setattr(revert, "_frr_undo", lambda p: f"echo undo >> {log}\n")
     monkeypatch.setattr(revert, "upload", lambda conn, name, text: Path(name).write_text(text))
@@ -160,6 +186,24 @@ def frr_on_disk(monkeypatch, tmp_path):
 
 def steps(log):
     return [line.split()[0] for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def test_frr_copy_is_a_configuration_frr_reload_takes(frr_on_disk):
+    """The copy starts at the configuration itself, without the header of show running-config."""
+    assert revert.protect(Shell(), Plan("srv1", "linux"), 60) == []
+    revert.revert_now(Shell(), Plan("srv1", "linux"))
+    pre = Path(revert.FRR_PRE).read_text()
+    assert pre == FRR_SHOWN.split("Current configuration:\n", 1)[1]
+    assert pre.startswith("!\nfrr version 10.4.1\n") and pre.endswith("end\n")
+
+
+def test_frr_incomplete_copy_stops_the_change(frr_on_disk):
+    shown = frr_on_disk.parent / "bin" / "shown"
+    shown.write_text(FRR_SHOWN.replace("end\n", ""))
+    assert revert.protect(Shell(), Plan("srv1", "linux"), 60) == ["% incomplete copy of the configuration"]
+    shown.write_text("")
+    assert revert.protect(Shell(), Plan("srv1", "linux"), 60) == ["% incomplete copy of the configuration"]
+    assert not Path(revert.FRR_ARMED).exists() and not Path(revert.FRR_UNDO).exists()  # no timer was started
 
 
 @pytest.mark.skipif(not shutil.which("setsid"), reason="needs setsid")

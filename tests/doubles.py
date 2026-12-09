@@ -94,7 +94,7 @@ class FakeNetwork:
 
     REVERT = ("configure revert now", "/import file-name=", "sudo /usr/lib/frr/frr-reload.py --reload")
     CONFIRM = ("configure confirm", "kill ", "/system scheduler remove")
-    PROTECT = ("/export terse file=", "vtysh -c 'show running-config' >")
+    PROTECT = ("/export terse file=", "vtysh -c 'show running-config' |")
 
     def __init__(self, model, texts: dict, targets: dict, accounts: dict | None = None):
         self.names = {str(d.management.ipv4.ip): n for n, d in model.devices.items()}

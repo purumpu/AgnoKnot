@@ -2,10 +2,12 @@
 
 The timer runs on the device, so a change is rolled back even when the connection is lost:
 IOS — configure terminal revert timer (archive on unix:); RouterOS — /export terse file=agnoknot-pre,
-inverse script agnoknot-undo.rsc and a scheduler; FRR — copy of the configuration, a script beside it that
+inverse script agnoknot-undo.rsc and a scheduler; FRR — copy of the configuration (show running-config without
+its header, as frr-reload takes it; no timer without a whole copy), a script beside it that
 removes the lines the change added (one vtysh call each, so a line a partial change never added does not
 stop the rest) and a background job that runs the script, then reloads the copy with frr-reload, which
-brings back what the change removed. The command that starts the job has the same length for any change.
+brings back what the change removed or replaced: after the script the device holds only lines of the copy,
+so the reload has only to add. The command that starts the job has the same length for any change.
 The job acts only while a file beside the copy holds the token of its change: confirmation and an immediate
 rollback overwrite the token first, then stop the job by its process group.
 """
@@ -33,6 +35,10 @@ FRR_PID = "/home/netops/agnoknot-timer.pid"
 FRR_UNDO = "/home/netops/agnoknot-undo.sh"
 FRR_ARMED = "/home/netops/agnoknot-armed"
 FRR_RELOAD = "sudo /usr/lib/frr/frr-reload.py --reload"
+# frr-reload refuses the whole file if it has the header of 'show running-config' ('Building configuration...',
+# 'Current configuration:'); a copy without the final 'end' is incomplete and stops the change.
+FRR_COPY = (f"vtysh -c 'show running-config' | sed -e '/^Building configuration/d' -e '/^Current configuration/d' "
+            f"-e '/^$/d' > {FRR_PRE}; grep -qx end {FRR_PRE} || echo '% incomplete copy of the configuration'")
 # Seconds to wait after the timer before checking an unreachable device.
 MARGIN = 30
 
@@ -85,7 +91,9 @@ def protect(conn, p: Plan, seconds: int) -> list[str]:
                                  cmd_verify=False)
         return _errors("routeros", out)
     if p.platform == "linux":
-        out = conn.send_command(f"vtysh -c 'show running-config' > {FRR_PRE}")
+        out = conn.send_command(FRR_COPY)
+        if _errors("linux", out):  # no timer without a copy: a reload of a broken copy would erase the rest
+            return _errors("linux", out)
         upload(conn, FRR_UNDO, _frr_undo(p))  # always written: an older script never runs for this change
         token = secrets.token_hex(8)
         out += conn.send_command(f"echo {token} > {FRR_ARMED}")
