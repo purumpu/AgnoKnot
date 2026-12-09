@@ -1,0 +1,13 @@
+file,place,line,kind,needed_for_vyos
+src/agnoknot/deploy/collect.py,RUNNING,16,reading,command that reads the running configuration: show configuration commands
+src/agnoknot/deploy/device.py,CHECKS,274,post-check,"commands of the post-check: interfaces, static routes, ping"
+src/agnoknot/deploy/device.py,_up_interfaces,333,post-check,which interfaces are up in the output of show interfaces
+src/agnoknot/deploy/device.py,_route_line,349,post-check,whether a static route is selected in the output of show ip route
+src/agnoknot/deploy/revert.py,ERRORS,45,auto-revert,error markers in the output of applied commands
+src/agnoknot/deploy/revert.py,timer_seconds,53,auto-revert,unit of the revert timer: commit-confirm counts minutes
+src/agnoknot/deploy/revert.py,protect,84,auto-revert,backup before the change
+src/agnoknot/deploy/revert.py,apply,108,auto-revert,"apply under the timer: configure, set/delete, commit-confirm N"
+src/agnoknot/deploy/revert.py,confirm,119,auto-revert,"confirm the change: confirm, save"
+src/agnoknot/deploy/revert.py,revert_now,139,auto-revert,roll back at once: rollback to the saved revision
+src/agnoknot/deploy/device.py,plan,51,line removal,"how a device line is removed: delete instead of no; set lines are flat, not nested sections"
+src/agnoknot/deploy/device.py,_negation,113,line removal,negation of a line: delete <path> for VyOS

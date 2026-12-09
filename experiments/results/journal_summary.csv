@@ -1,0 +1,5 @@
+source,kind,trials,detected,right_number,missed_positions
+lab/logs/journal.jsonl,edit,55,55,55,
+lab/logs/journal.jsonl,remove,55,54,54,55
+lab/logs/journal.jsonl,swap,54,54,54,
+lab/logs/journal.jsonl,rehash,55,54,54,55

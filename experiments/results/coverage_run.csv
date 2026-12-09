@@ -1,0 +1,2 @@
+command,passed,skipped,failed,errors,coverage_pct,duration_s
+python -m pytest -p no:cacheprovider --cov=agnoknot,507,0,0,0,99.5,52.2

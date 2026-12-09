@@ -1,0 +1,9 @@
+file,area,added,deleted
+inventory-vyos/devices.yaml,inventory-vyos,89,0
+inventory-vyos/links.yaml,inventory-vyos,12,0
+inventory-vyos/network.yaml,inventory-vyos,16,0
+inventory-vyos/profiles.yaml,inventory-vyos,9,0
+inventory-vyos/routes.yaml,inventory-vyos,12,0
+inventory-vyos/vlans.yaml,inventory-vyos,3,0
+src/agnoknot/model/schema.json,model,7,2
+src/agnoknot/render/templates/vyos/config.j2,render,42,0

@@ -1,0 +1,10 @@
+step,command,exit_code,ok,detail
+model is valid,-m agnoknot.cli validate -m inventory-vyos,0,True,"Model is valid: 9 devices, 11 links, 2 VLANs"
+all devices rendered,-m agnoknot.cli render -m inventory-vyos -o out,0,True,Wrote 9 configurations to out
+Dry-Run on files finds the two manual changes,-m agnoknot.cli diff running -m inventory-vyos -d wan1,1,True,wan1: +2 -1 delta=0.214
+Dry-Run on files: no difference after the changes are undone,-m agnoknot.cli diff running -m inventory-vyos -d wan1,0,True,wan1: in sync
+all tests pass with VyOS added,-m pytest -p no:cacheprovider --ignore=tests/test_experiments.py,0,True,"480 passed, 1 deselected in 36.64s"
+no file of verify changed,git diff --numstat,0,True,
+no file of deploy changed,git diff --numstat,0,True,
+no file of drift changed,git diff --numstat,0,True,
+deployment on VyOS,,,not tested,deploy would be extended in 12 places: extensibility_deploy_gaps.csv
