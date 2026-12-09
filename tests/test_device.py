@@ -256,6 +256,21 @@ def test_frr_negations_leave_only_lines_of_the_copy(case):
     assert sorted(undone + missing) == sorted(frr_lines(copy))
 
 
+def test_frr_manual_lines_are_undone_without_a_trace():
+    """'line vty' stays and its lines go back to the defaults; passwords are removed without their text;
+    everything else by 'no <line>' or by dropping 'no'."""
+    text = running("srv1").replace("hostname srv1\n", (
+        "hostname other\npassword <secret>\nenable password <secret>\n"
+        "log syslog informational\nno ip forwarding\nip router-id 10.9.9.9\nservice password-encryption\n"
+    )) + "line vty\n exec-timeout 0 0\n no login\n access-class vtyacl\nexit\n"
+    p = plan_of("srv1", text)
+    assert p.commands == [
+        "no hostname other", "no password", "no enable password",
+        "no log syslog informational", "ip forwarding", "no ip router-id 10.9.9.9", "no service password-encryption",
+        "hostname srv1", "line vty", "exec-timeout 10 0", "login", "no access-class vtyacl", "exit"]
+    assert not p.warnings
+
+
 def test_ios_removes_a_description_with_its_text():
     p = plan_of("core1", running("core1").replace(" description core2\n", " description core2 rev B\n"))
     assert p.commands == ["interface Ethernet0/1", "no description core2 rev B", "description core2", "exit"]

@@ -37,7 +37,15 @@ def _cut_line(text: str) -> str | None:
 
 def read(conn, platform: str, command: str) -> str:
     """Output of a read command. RouterOS output with the prompt inside, or a terse export with a line
-    that is not a whole command, raises IncompleteOutput instead of reaching the comparison."""
+    that is not a whole command, is read once more in the same session; if it is still so, IncompleteOutput
+    is raised instead of reaching the comparison."""
+    try:
+        return _read_once(conn, platform, command)
+    except IncompleteOutput:  # RouterOS sometimes draws its prompt into the first output after the login
+        return _read_once(conn, platform, command)
+
+
+def _read_once(conn, platform: str, command: str) -> str:
     text = conn.send_command(command, read_timeout=READ_TIMEOUT)
     if platform != "routeros":
         return text

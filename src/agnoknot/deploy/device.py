@@ -99,10 +99,23 @@ def _frr_undo(added: list[str], children: set[str]) -> list[str]:
     return undo
 
 
+# FRR: sections 'no' cannot remove; they leave the running configuration once their lines are gone.
+FRR_KEPT = re.compile(r"interface \S+|line vty")
+# Default timeout of vtysh sessions in FRR 10.4 (600 s): with it, 'line vty' is not shown.
+FRR_VTY_TIMEOUT = "10 0"
+# FRR: lines that 'no <line>' does not remove without a trace, and what does.
+FRR_UNDO = [
+    (re.compile(r"description "), "no description"),  # 'no description <text>' is refused
+    (re.compile(r"exec-timeout "), f"exec-timeout {FRR_VTY_TIMEOUT}"),  # 'no exec-timeout' shows 'exec-timeout 0 0'
+]
+
+
 def _negation(last: str, platform: str) -> str | None:
-    """Command that removes a line; FRR takes 'no description' only without the text."""
-    if platform == "linux" and last.startswith("description "):
-        return "no description"
+    """Command that removes a line; on FRR some lines are reset to the default instead (FRR_UNDO)."""
+    if platform == "linux":
+        for pattern, undo in FRR_UNDO:
+            if pattern.match(last):
+                return undo
     if last.startswith("no "):
         return last[3:]
     if last.startswith("banner "):
@@ -140,9 +153,9 @@ def _nested(p: Plan, L_plus: list[str], L_minus: list[str], users: set[str], chi
         if user and line.startswith("username "):
             continue  # replaced by the line of the reference
         last = path[-1]
+        if p.platform == "linux" and line in children and FRR_KEPT.fullmatch(line):
+            continue  # FRR has no 'no' for these sections: only their lines are removed
         if line in children and len(path) == 1 and last.startswith("interface "):
-            if p.platform == "linux":
-                continue
             removed.append(line)
             groups.setdefault((), []).append(("no " if VIRTUAL.match(last) else "default ") + last)
             continue

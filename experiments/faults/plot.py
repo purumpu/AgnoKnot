@@ -60,14 +60,17 @@ def main() -> None:
             if not r:
                 continue
             left = 0.0
+            if not int(r["results"]):
+                continue
             for state, (_, color) in STATES.items():
                 share = 100 * int(r[state]) / int(r["results"])
                 if share:
                     ax.barh(yi, share, left=left, height=0.6, color=color, edgecolor="white", linewidth=1, zorder=3)
                 left += share
-            ax.annotate(f"{r['as_expected']}/{r['results']}", (100, yi), xytext=(4, 0), textcoords="offset points",
-                        color=INK, fontsize=7.5, va="center")
-        ax.set_xlim(0, 118)
+            invalid = int(r.get("invalid") or 0)
+            ax.annotate(f"{r['as_expected']}/{r['results']}" + (f" (+{invalid} недійсн.)" if invalid else ""),
+                        (100, yi), xytext=(4, 0), textcoords="offset points", color=INK, fontsize=7.5, va="center")
+        ax.set_xlim(0, 135)
         ax.set_xticks(range(0, 101, 25))
         ax.set_title(title, color=INK, fontsize=9.5)
         ax.set_xlabel("частка результатів, %", color=INK_2)
@@ -76,7 +79,8 @@ def main() -> None:
 
     ax = axes[2]
     for yi, scenario in zip(y, scenarios):
-        times = [float(r["rollback_s"]) for r in runs if r["scenario"] == scenario and r["rollback_s"]]
+        times = [float(r["rollback_s"]) for r in runs
+                 if r["scenario"] == scenario and r["rollback_s"] and float(r["rollback_s"]) > 0]  # 0: nothing rolled back
         if times:
             ax.scatter(times, [yi] * len(times), s=14, color="#257de0", alpha=0.6, zorder=3)
             ax.annotate(f"{statistics.median(times):.1f} с".replace(".", ","), (max(times), yi), xytext=(6, 0),
@@ -88,7 +92,8 @@ def main() -> None:
 
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for _, c in STATES.values()]
     fig.legend(handles, [n for n, _ in STATES.values()], loc="lower center", ncol=4, frameon=False, fontsize=8.5,
-               title="конфігурація пристрою після розгортання B; число — як очікувалось / усього", title_fontsize=8.5)
+               title="конфігурація пристрою після розгортання B; число — як очікувалось / усього; недійсн. — збій не "
+                     "внесено (не входить у частку)", title_fontsize=8.5)
     fig.tight_layout(rect=(0, 0.09, 1, 1))
     FIGURE.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(FIGURE)

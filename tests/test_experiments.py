@@ -4,6 +4,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parent.parent
 
 
@@ -216,17 +218,68 @@ def test_device_state_after_a_faulty_deployment_is_judged_by_two_drifts():
         "target", "previous", "other", "unknown"]
     assert (faults.expected("sw1", {"sw1"}, False), faults.expected("br1", {"sw1"}, False),
             faults.expected("br1", {"sw1"}, True)) == ("previous", "target", "previous")
-    rows = [{"scenario": "ios:mgmt", "faulty": True, "state": "previous", "expected": "previous"},
-            {"scenario": "ios:mgmt", "faulty": False, "state": "target", "expected": "target"},
-            {"scenario": "ios:mgmt", "faulty": False, "state": "other", "expected": "target"}]
+    rows = [{"scenario": "ios:mgmt", "faulty": True, "state": "previous", "result": "as_expected"},
+            {"scenario": "ios:mgmt", "faulty": True, "state": "previous", "result": "invalid"},
+            {"scenario": "ios:mgmt", "faulty": False, "state": "target", "result": "as_expected"},
+            {"scenario": "ios:mgmt", "faulty": False, "state": "other", "result": "unexpected"}]
     assert faults.summary(rows) == [
         {"scenario": "ios:mgmt", "devices": "faulty", "results": 1, "as_expected": 1,
-         "target": 0, "previous": 1, "other": 0, "unknown": 0},
+         "target": 0, "previous": 1, "other": 0, "unknown": 0, "invalid": 1},
         {"scenario": "ios:mgmt", "devices": "other", "results": 2, "as_expected": 1,
-         "target": 1, "previous": 0, "other": 1, "unknown": 0}]
+         "target": 1, "previous": 0, "other": 1, "unknown": 0, "invalid": 0}]
+
+
+UNREADABLE = "IncompleteOutput: '/export terse': the prompt of the device is inside the output"
+
+
+@pytest.mark.parametrize("kind, outcome, cut, reason", [
+    ("postcheck", {"status": "rolled_back", "errors": ["injected fault"]}, False, None),
+    ("command", {"status": "rolled_back", "errors": ["% Invalid input detected at '^' marker."]}, False, None),
+    ("command", {"status": "rolled_back", "errors": ["bad command name agnoknot-injected-fault (line 1 column 2)"]},
+     False, None),
+    ("mgmt", {"status": "rolled_back", "errors": ["post-check: NetmikoTimeoutException: TCP connection\n failed"]},
+     True, None),
+    ("postcheck", {"status": "unreachable", "errors": [UNREADABLE]}, False, f"fault not injected: unreachable: {UNREADABLE}"),
+    ("mgmt", {"status": "unreachable", "errors": [UNREADABLE]}, False, f"fault not injected: unreachable: {UNREADABLE}"),
+    ("mgmt", {"status": "confirmed", "errors": []}, False, "fault not injected: confirmed: no error"),
+])
+def test_faulty_device_counts_only_if_its_status_shows_the_injected_fault(kind, outcome, cut, reason):
+    assert experiment("faults").not_injected(kind, outcome, cut) == reason
+
+
+def test_device_result_keeps_the_reason_of_an_unread_drift_and_of_an_invalid_fault():
+    faults = experiment("faults")
+    assert faults.kinds(["dist1:mgmt", "br1", "srv1:command"]) == {"dist1": "mgmt", "br1": "postcheck",
+                                                                    "srv1": "command"}
+    row = faults.device_row("routeros:postcheck", 1, "dist1", {"status": "rolled_back", "errors": ["injected fault"]},
+                            {"dist1": "postcheck"}, False, set(), ({"dist1": None}, {"dist1": UNREADABLE}),
+                            ({"dist1": 0.2143}, {}))
+    assert (row["state"], row["result"], row["reason"]) == ("unknown", "unexpected", f"drift A: {UNREADABLE}")
+    row = faults.device_row("routeros:mgmt", 4, "dist1", {"status": "unreachable", "errors": [UNREADABLE]},
+                            {"dist1": "mgmt"}, False, set(), ({"dist1": 0.0}, {}), ({"dist1": 0.2143}, {}))
+    assert (row["state"], row["result"], row["reason"]) == (
+        "previous", "invalid", f"fault not injected: unreachable: {UNREADABLE}")
+    row = faults.device_row("ios:mgmt", 1, "sw1", {"status": "confirmed", "errors": []}, {"core2": "mgmt"}, False,
+                            {"core2"}, ({}, {"*": "drift exited with 13: boom"}), ({"sw1": 0.0}, {}))
+    assert (row["state"], row["result"], row["reason"]) == ("unknown", "unexpected", "drift A: drift exited with 13: boom")
+
+
+def test_restore_of_a_is_checked_by_a_drift_and_tried_once_more(tmp_path):
+    faults = experiment("faults")
+    lab = faults.Lab.__new__(faults.Lab)
+    deployed, drifts = [], [({"br1": None, "sw1": 0.0}, {"br1": UNREADABLE}), ({"br1": 0.0, "sw1": 0.0}, {})]
+    lab.deploy = lambda branch, faults_, log: deployed.append(log.name) or (0, 1.0, {})
+    lab.drift = lambda branch: drifts.pop(0)
+    assert lab.restore(tmp_path / "x-restore.log") == [f"attempt 1: br1: {UNREADABLE}"]
+    assert deployed == ["x-restore.log", "x-restore-again.log"]
+    drifts[:] = [({"vpn1": 0.22}, {}), ({}, {"*": "drift exited with 1: no json"})]
+    with pytest.raises(faults.OutOfSync) as e:
+        lab.restore(tmp_path / "y-restore.log")
+    assert e.value.args[0] == ["attempt 1: vpn1: delta 0.22", "attempt 2: drift exited with 1: no json"]
 
 
 def test_drift_changes_cover_every_kind_with_the_level_of_the_requirement():
+    from agnoknot.deploy.device import _negation
     from agnoknot.model import load_model
 
     drift = experiment("drift")
@@ -239,6 +292,8 @@ def test_drift_changes_cover_every_kind_with_the_level_of_the_requirement():
         platforms[c.kind].add(model.devices[c.device].platform)
     assert platforms["addressing"] == platforms["routes"] == platforms["description"] == {"ios", "routeros", "linux"}
     assert drift.key_hash() != drift.key_hash() and len(drift.key_hash()) == 64
+    vty = next(c for c in drift.changes() if c.name == "srv1 vty timeout")
+    assert vty.undo == ("line vty", " " + _negation(vty.apply[1].strip(), "linux"))  # the form the system uses
 
 
 def test_drift_change_is_sent_as_typed_and_judged_by_the_report():

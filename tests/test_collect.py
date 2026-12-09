@@ -5,7 +5,7 @@ from pathlib import Path
 import paramiko
 import pytest
 
-from agnoknot.deploy.collect import RUNNING, fetch, read
+from agnoknot.deploy.collect import RUNNING, IncompleteOutput, fetch, read
 from agnoknot.deploy.inventory import nornir
 from agnoknot.model import load_model
 from doubles import SpyConnections, make_credentials
@@ -94,6 +94,18 @@ def test_routeros_output_with_the_prompt_or_cut_short_is_a_read_error(model, cre
     [result] = fetch(model, ["br1"], creds, command=None if command == "/export terse" else command,
                      connect_handler=spy)
     assert result.error == error and result.text == ""
+
+
+def test_routeros_read_error_is_read_once_more():
+    """Output with the prompt inside is read again in the same session; the second failure is the error."""
+    whole = "/system identity set name=br1\n"
+    outputs = ["/system identity set name=br1\n[netops@br1] >", whole]
+    conn = type("Conn", (), {"send_command": lambda self, c, read_timeout=None: outputs.pop(0)})()
+    assert read(conn, "routeros", "/export terse") == whole and outputs == []
+    outputs = ["[netops@br1] >", "/system keymat-provider", whole]
+    with pytest.raises(IncompleteOutput, match="line cut short"):
+        read(conn, "routeros", "/export terse")
+    assert outputs == [whole]
 
 
 def test_whole_routeros_export_is_read():

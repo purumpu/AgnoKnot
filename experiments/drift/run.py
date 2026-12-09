@@ -94,7 +94,7 @@ def changes() -> list[Change]:
                ("/interface ethernet set [find default-name=ether2] comment=sw1-link",),
                ("/interface ethernet set [find default-name=ether2] comment=sw1",)),
         Change("srv1 vty timeout", "srv1", "management", ("line vty", " exec-timeout 5 0"),
-               ("line vty", " no exec-timeout")),
+               ("line vty", " exec-timeout 10 0")),  # the default of FRR; 'no exec-timeout' leaves 'exec-timeout 0 0'
         Change("srv1 address", "srv1", "addressing", ("interface eth1", " ip address 10.0.11.10/24"),
                ("interface eth1", " no ip address 10.0.11.10/24")),
         Change("srv1 static route", "srv1", "routes", ("ip route 10.99.0.0/16 10.0.10.1",),
