@@ -1,0 +1,16 @@
+device,asked_s,cut_s,cut_ok,restored_ok,time
+core2,119,119.1,True,True,2026-12-09T08:35:44
+core2,119,119.1,True,True,2026-12-09T08:39:34
+core2,119,119.1,True,True,2026-12-09T08:43:24
+core2,119,119.1,True,True,2026-12-09T08:47:15
+core2,119,119.1,True,True,2026-12-09T08:51:05
+dist1,118,118.1,True,True,2026-12-09T09:08:49
+dist1,118,118.1,True,True,2026-12-09T09:12:35
+dist1,118,118.1,True,True,2026-12-09T09:16:23
+dist1,118,118.1,True,True,2026-12-09T09:20:10
+dist1,118,118.1,True,True,2026-12-09T09:23:57
+srv1,118,118.1,True,True,2026-12-09T09:41:53
+srv1,118,118.1,True,True,2026-12-09T09:45:41
+srv1,118,118.1,True,True,2026-12-09T09:49:29
+srv1,118,118.1,True,True,2026-12-09T09:53:16
+srv1,118,118.1,True,True,2026-12-09T09:57:03

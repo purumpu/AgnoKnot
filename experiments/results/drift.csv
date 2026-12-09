@@ -1,0 +1,25 @@
+change,device,platform,kind,expected,found,result,ok,plus,minus,delta,device_message,undo_errors,audit_s,restored,lines
+core1 account,core1,ios,accounts,critical,critical,match,True,1,0,0.0323,,,2.39,True,+ critical: username drift-test nopassword
+core1 key,core1,ios,access keys,critical,critical,match,True,2,0,0.0645,,,2.41,True,+ critical: ip ssh pubkey-chain > username drift-test | + critical: ip ssh pubkey-chain > username drift-test > key-hash ssh-rsa 5FC5947C3933D3132B81F0C73EEB8D4F14C3C246D9722487F624C62EFD07C6CA
+core1 SSH timeout,core1,ios,management,critical,critical,match,True,1,1,0.0645,,,2.3,True,+ critical: ip ssh time-out 30 | - critical: ip ssh time-out 60
+core1 unused port up,core1,ios,unused port,critical,critical,match,True,0,1,0.0323,,,2.39,True,- critical: interface Ethernet0/3 > shutdown
+core1 secondary address,core1,ios,addressing,significant,significant,match,True,1,0,0.0323,,,2.45,True,+ significant: interface Ethernet0/2 > ip address 10.0.11.1 255.255.255.0 secondary
+core1 static route,core1,ios,routes,significant,significant,match,True,1,0,0.0323,,,2.32,True,+ significant: ip route 10.99.0.0 255.255.0.0 10.0.0.2
+core1 description,core1,ios,description,minor,minor,match,True,1,1,0.0645,,,2.42,True,+ minor: interface Ethernet0/1 > description core2 link | - minor: interface Ethernet0/1 > description core2
+sw1 VLAN,sw1,ios,vlan,significant,significant,match,True,2,0,0.0328,,,2.35,True,+ significant: vlan 99 | + significant: vlan 99 > name drift-test
+sw1 STP priority,sw1,ios,stp,significant,significant,match,True,1,1,0.0328,,,2.33,True,+ significant: spanning-tree mst 0 priority 0 | - significant: spanning-tree mst 0 priority 4096
+sw1 port down,sw1,ios,interface state,significant,significant,match,True,1,0,0.0164,,,2.38,True,+ significant: interface Ethernet0/3 > shutdown
+sw1 unused port up,sw1,ios,unused port,critical,critical,match,True,0,1,0.0164,,,2.3,True,- critical: interface Ethernet1/1 > shutdown
+dist1 account,dist1,routeros,accounts,critical,critical,match,True,1,0,0.0357,,,3.15,True,+ critical: /user add group=read name=drift-test
+dist1 www port,dist1,routeros,management,critical,critical,match,True,1,1,0.0714,,,3.2,True,+ critical: /ip service set www port=8080 vrf=mgmt | - critical: /ip service set www vrf=mgmt
+dist1 address,dist1,routeros,addressing,significant,significant,match,True,1,0,0.0357,,,3.19,True,+ significant: /ip address add address=10.0.21.2/24 interface=vlan20
+dist1 static route,dist1,routeros,routes,significant,significant,match,True,1,0,0.0357,,,3.14,True,+ significant: /ip route add dst-address=10.99.0.0/16 gateway=10.0.20.1
+dist1 VLAN,dist1,routeros,vlan,significant,significant,match,True,1,0,0.0357,,,3.14,True,+ significant: /interface bridge vlan add bridge=bridge1 tagged=ether2 vlan-ids=99
+dist1 STP priority,dist1,routeros,stp,significant,significant,match,True,1,1,0.0714,,,3.19,True,+ significant: /interface bridge add name=bridge1 priority=0x7000 vlan-filtering=yes | - significant: /interface bridge add name=bridge1 vlan-filtering=yes
+dist1 port down,dist1,routeros,interface state,significant,significant,match,True,1,1,0.0714,,,3.2,True,+ significant: /interface ethernet set [ find default-name=ether3 ] comment=sw2 disabled=yes | - minor: /interface ethernet set [ find default-name=ether3 ] comment=sw2
+dist1 comment,dist1,routeros,description,minor,minor,match,True,1,1,0.0714,,,3.2,True,+ minor: /interface ethernet set [ find default-name=ether2 ] comment=sw1-link | - minor: /interface ethernet set [ find default-name=ether2 ] comment=sw1
+srv1 vty timeout,srv1,linux,management,critical,critical,match,True,2,0,0.5,,,2.09,True,+ critical: line vty | + critical: line vty > exec-timeout 5 0
+srv1 address,srv1,linux,addressing,significant,significant,match,True,1,0,0.25,,,2.16,True,+ significant: interface eth1 > ip address 10.0.11.10/24
+srv1 static route,srv1,linux,routes,significant,significant,match,True,1,0,0.25,,,2.11,True,+ significant: ip route 10.99.0.0/16 10.0.10.1
+srv1 port down,srv1,linux,interface state,significant,significant,match,True,1,0,0.25,,,2.13,True,+ significant: interface eth1 > shutdown
+srv1 description,srv1,linux,description,minor,minor,match,True,1,0,0.25,,,2.11,True,+ minor: interface eth1 > description dist1 link
