@@ -107,10 +107,11 @@ def test_every_tampering_of_the_journal_is_judged_against_the_chain():
     assert jr.trial(records, "rehash", 1)["reported"] == 3
 
 
-def audit_line(time, kind, path, client_token="", auth=None, error=None):
+def audit_line(time, kind, path, client_token="", auth=None, error=None, accessor="", data=None):
     import json
 
-    entry = {"time": time, "type": kind, "request": {"path": path, "client_token": client_token}}
+    request = {"path": path, "client_token": client_token, "client_token_accessor": accessor}
+    entry = {"time": time, "type": kind, "request": {**request, "data": data} if data else request}
     if auth:
         entry["response"] = {"auth": auth}
     if error:
@@ -118,22 +119,53 @@ def audit_line(time, kind, path, client_token="", auth=None, error=None):
     return json.dumps(entry)
 
 
+LOGIN = {"client_token": "hmac-sha256:aa", "accessor": "hmac-sha256:a1", "token_ttl": 900,
+         "metadata": {"role_name": "scheduler"}}
+
+
 def test_tokens_are_followed_through_the_vault_audit_log():
     audit = experiment("security", "audit")
-    login = {"client_token": "hmac-sha256:aa", "token_ttl": 900, "metadata": {"role_name": "scheduler"}}
     lines = [
-        audit_line("2026-12-08T10:00:00.000000001Z", "response", "auth/approle/login", auth=login),
+        audit_line("2026-12-08T10:00:00.000000001Z", "response", "auth/approle/login", auth=LOGIN),
         audit_line("2026-12-08T10:00:01Z", "response", "secret/data/lab/devices", "hmac-sha256:aa"),
         audit_line("2026-12-08T10:00:12.5Z", "response", "auth/token/revoke-self", "hmac-sha256:aa"),
         audit_line("2026-12-08T10:00:13Z", "response", "auth/token/lookup-self", "hmac-sha256:aa",
                    error="permission denied"),
         audit_line("2026-12-08T10:01:00Z", "response", "auth/approle/login",
-                   auth={**login, "client_token": "hmac-sha256:bb", "metadata": {"role_name": "auditor"}}),
+                   auth={**LOGIN, "client_token": "hmac-sha256:bb", "accessor": "hmac-sha256:b1",
+                         "metadata": {"role_name": "auditor"}}),
     ]
-    rows = audit.tokens(lines)
-    assert [(r["role"], r["lived_s"], r["within_limit"], r["accepted_after_revoke"], r["denied_after_revoke"])
-            for r in rows] == [("scheduler", "12.50", True, 0, 1), ("auditor", "", True, 0, 0)]
+    trace = []
+    rows = audit.tokens(lines, trace=trace)
+    assert [(r["role"], r["records"], r["lived_s"], r["within_limit"], r["accepted_after_revoke"],
+             r["denied_after_revoke"]) for r in rows] == [("scheduler", 1, "12.50", True, 0, 1),
+                                                          ("auditor", 0, "", True, 0, 0)]
     assert audit.tokens(lines, audit.moment("2026-12-08T10:00:30Z"))[0]["role"] == "auditor"
+    assert [(n, path, error) for n, _, _, path, error in trace] == [
+        (1, "secret/data/lab/devices", ""), (1, "auth/token/revoke-self", ""),
+        (1, "auth/token/lookup-self", "permission denied")]
+    assert "hmac" not in repr(trace)
+
+
+@pytest.mark.parametrize("revocation", [
+    {"path": "auth/token/revoke-self", "client_token": "hmac-sha256:aa"},
+    {"path": "auth/token/revoke-self", "accessor": "hmac-sha256:a1"},  # the record names only the accessor
+    {"path": "auth/token/revoke", "client_token": "hmac-sha256:other", "data": {"token": "hmac-sha256:aa"}},
+    {"path": "auth/token/revoke-orphan", "client_token": "hmac-sha256:other", "data": {"token": "hmac-sha256:aa"}},
+    {"path": "auth/token/revoke-accessor", "client_token": "hmac-sha256:other",
+     "data": {"accessor": "hmac-sha256:a1"}},
+])
+def test_token_revoked_by_each_way_of_vault_is_recognised(revocation):
+    audit = experiment("security", "audit")
+    revoke = dict(revocation)
+    path = revoke.pop("path")
+    login = audit_line("2026-12-08T10:00:00Z", "response", "auth/approle/login", auth=LOGIN)
+    done = audit_line("2026-12-08T10:00:05Z", "response", path, **revoke)
+    failed = audit_line("2026-12-08T10:00:04Z", "response", path, error="permission denied", **revoke)
+    used = audit_line("2026-12-08T10:00:06Z", "response", "auth/token/lookup-self", "hmac-sha256:aa",
+                      error="permission denied")
+    assert audit.tokens([login, failed, done, used])[0]["lived_s"] == "5.00"
+    assert audit.tokens([login, failed, used])[0]["revoked"] == ""
 
 
 def test_scan_finds_real_secret_values_and_patterns_but_never_masked_ones(tmp_path):
@@ -367,20 +399,58 @@ def test_refused_change_does_not_fail_the_drift_experiment(monkeypatch, capsys):
     assert "match 1, mismatch 0; not applied by the device 1" in out.err
 
 
-def test_deployment_time_is_predicted_from_the_smallest_n_with_waves_of_k():
+def test_deployment_time_is_predicted_from_the_smallest_n_of_the_session_by_actual_wave_sizes():
     exp = experiment("deploy")
     assert exp.plan([10, 25], [1, 25], 2) == [(10, 1, 1), (10, 1, 2), (25, 1, 1), (25, 1, 2), (25, 25, 1), (25, 25, 2)]
     text = (ROOT / "inventory-scale" / "devices.yaml").read_text()
     assert exp.model_b(text).count(" rev B") == text.count("description: ") and exp.devices(2) == ["frr01", "frr02"]
+    assert exp.wave_sizes(25, 10) == [10, 10, 5] and exp.wave_sizes(50, 25) == [25, 25]
 
-    def run(n, k, wave, t0=2.0):
-        waves = [wave] * -(-n // k)
-        return {"n": n, "k": k, "result": "deployed", "t0_s": t0, "waves_s": waves, "total_s": t0 + sum(waves)}
+    def run(session, n, k, t0=1.0, state="", extra=0.0):  # waves of t(m) = 7 + 0.5 m, plus extra
+        waves = [7 + 0.5 * m + extra for m in exp.wave_sizes(n, k)]
+        return {"session": session, "state": state, "n": n, "k": k, "result": "deployed", "t0_s": t0,
+                "waves_s": waves, "total_s": t0 + sum(waves)}
 
-    rows = exp.predicted([run(10, 5, 6.0), run(10, 5, 6.0), run(50, 5, 6.6), run(50, 50, 9.0)])
-    assert [(r["n"], r["k"], r["basis"], r["model_s"], r["measured_median_s"]) for r in rows] == [
-        (10, 5, "fitted", 14.0, 14.0), (50, 5, "predicted", 62.0, 68.0), (50, 50, "fitted", 11.0, 11.0)]
-    assert rows[1]["error_pct"] == 9.7
+    rows = exp.predicted([run("1", 10, 1), run("1", 10, 5), run("1", 25, 10), run("1", 25, 10, 2.0, "II", 1.0),
+                          run("2", 10, 5)])
+    assert [(r["session"], r["state"], r["n"], r["k"], r["basis"], r["model_s"], r["measured_median_s"])
+            for r in rows] == [("1", "", 10, 1, "fitted", 76.0, 76.0), ("1", "", 10, 5, "fitted", 20.0, 20.0),
+                               ("1", "", 25, 10, "predicted", 34.5, 34.5), ("1", "II", 25, 10, "predicted", 34.5, 38.5)]
+    assert (rows[0]["c"], rows[0]["s"], rows[2]["error_pct"], rows[3]["error_pct"]) == (7.0, 0.5, 0.0, 11.6)
+
+
+def test_runs_of_a_session_are_added_and_earlier_rows_belong_to_session_1(tmp_path):
+    exp = experiment("deploy")
+    path = tmp_path / "deploy_runs.csv"
+    path.write_text("n,k,repeat,model,exit_code,result,t0_s,waves_s,total_s,wall_s,changed\n"
+                    "10,5,1,B,0,deployed,0.59,10.8 10.8,22.19,26.1,10\n"
+                    "50,5,4,B,0,deployed,0.89,12.3,13.19,14.0,50\n"
+                    "50,10,2,B,0,deployed,0.3,10.6,10.9,12.0,50\n")
+    old = exp.load_runs(path)
+    assert [(r["session"], r["state"], r["waves_s"]) for r in old] == [
+        ("1", "I", [10.8, 10.8]), ("1", "II", [12.3]), ("1", "III", [10.6])]
+    new = {**old[0], "session": "2", "state": "", "load_before": 0.5, "mhz_before": 2400, "power_before": "ac"}
+    exp.write_runs(path, old + [new])
+    again = exp.load_runs(path)
+    assert [r["session"] for r in again] == ["1", "1", "1", "2"] and again[:3] == old
+    assert (again[3]["state"], again[3]["load_before"], again[3]["power_before"]) == ("", "0.5", "ac")
+
+
+def test_host_state_is_read_from_proc_and_the_mains_supply(tmp_path):
+    exp = experiment("deploy")
+    proc, supplies = tmp_path / "proc", tmp_path / "power"
+    proc.mkdir()
+    (proc / "loadavg").write_text("2.02 1.36 1.13 4/1804 10\n")
+    (proc / "cpuinfo").write_text("cpu MHz\t\t: 1000.000\nmodel name\t: x\ncpu MHz\t\t: 2000.500\n")
+    assert exp.host_state(proc, supplies) == {"load": 2.02, "mhz": 1500, "power": ""}
+    for name, kind, online in (("ACAD", "Mains", "0"), ("BAT1", "Battery", None)):
+        (supplies / name).mkdir(parents=True)
+        (supplies / name / "type").write_text(kind + "\n")
+        if online is not None:
+            (supplies / name / "online").write_text(online + "\n")
+    assert exp.host_state(proc, supplies)["power"] == "battery"
+    (supplies / "ACAD" / "online").write_text("1\n")
+    assert exp.host_state(proc, supplies)["power"] == "ac"
 
 
 def test_compatibility_is_counted_per_platform_from_the_journal():
