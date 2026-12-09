@@ -1,0 +1,12 @@
+role,check,expected,observed,ok
+engineer,"token TTL at login, s",<= 900,900,True
+engineer,reads device credentials,True,True,True
+engineer,token used after revocation,denied,denied,True
+scheduler,"token TTL at login, s",<= 900,900,True
+scheduler,reads device credentials,True,True,True
+scheduler,token used after revocation,denied,denied,True
+auditor,"token TTL at login, s",<= 900,900,True
+auditor,reads device credentials,False,False,True
+auditor,token used after revocation,denied,denied,True
+scheduler,unrevoked token before its TTL,accepted,accepted,True
+scheduler,unrevoked token 930 s after login,denied,denied,True

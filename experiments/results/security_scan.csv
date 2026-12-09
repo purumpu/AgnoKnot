@@ -1,0 +1,7 @@
+location,files,bytes,secret_values_found,pattern_hits
+Git history (all commits),72,2313166,0,28
+model (inventory*/),11,27272,0,0
+working tree (other files),160,1474756,0,18
+lab logs (lab/logs),1149,4350561,0,0
+experiment results,19,86270,0,0
+control: planted secrets and patterns,1,,12,12

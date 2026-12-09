@@ -1,0 +1,47 @@
+location,file,line,kind
+Git history (all commits),commit 026b26568f,2200,pattern: private key block
+Git history (all commits),commit 026b26568f,2201,pattern: IOS secret
+Git history (all commits),commit 026b26568f,2201,pattern: RouterOS password
+Git history (all commits),commit 026b26568f,3294,pattern: private key block
+Git history (all commits),commit 61ff9aa761,33,pattern: IOS secret
+Git history (all commits),commit 119711b842,645,pattern: IOS secret
+Git history (all commits),commit 119711b842,780,pattern: IOS secret
+Git history (all commits),commit b0e271ed4b,245,pattern: IOS secret
+Git history (all commits),commit 5ae5b89b60,371,pattern: IOS secret
+Git history (all commits),commit 5ae5b89b60,399,pattern: IOS secret
+Git history (all commits),commit 5ae5b89b60,407,pattern: IOS secret
+Git history (all commits),commit 5ae5b89b60,425,pattern: IOS secret
+Git history (all commits),commit fdc8e1cd6b,32,pattern: IOS secret
+Git history (all commits),commit d10c7f4221,1056,pattern: IOS secret
+Git history (all commits),commit 97e60b65d8,530,pattern: IOS secret
+Git history (all commits),commit 97e60b65d8,566,pattern: IOS secret
+Git history (all commits),commit 26250f6201,526,pattern: IOS secret
+Git history (all commits),commit 26250f6201,911,pattern: IOS secret
+Git history (all commits),commit 26250f6201,912,pattern: IOS secret
+Git history (all commits),commit 26250f6201,915,pattern: IOS secret
+Git history (all commits),commit 26250f6201,916,pattern: IOS secret
+Git history (all commits),commit 26250f6201,972,pattern: IOS secret
+Git history (all commits),commit 8043ae0a2d,5562,pattern: RouterOS password
+Git history (all commits),commit 49c58932d9,133,pattern: IOS secret
+Git history (all commits),commit 3a9b358e3a,848,pattern: RouterOS password
+Git history (all commits),commit d372599756,452,pattern: RouterOS password
+Git history (all commits),commit 0edf678ce2,400,pattern: IOS secret
+Git history (all commits),commit 0edf678ce2,402,pattern: IOS secret
+working tree (other files),experiments/security/scan.py,113,pattern: private key block
+working tree (other files),experiments/security/scan.py,114,pattern: IOS secret
+working tree (other files),experiments/security/scan.py,114,pattern: RouterOS password
+working tree (other files),tests/data/running/core1.cfg,46,pattern: IOS secret
+working tree (other files),tests/test_classify.py,292,pattern: IOS secret
+working tree (other files),tests/test_device.py,32,pattern: IOS secret
+working tree (other files),tests/test_device.py,60,pattern: IOS secret
+working tree (other files),tests/test_device.py,69,pattern: IOS secret
+working tree (other files),tests/test_device.py,87,pattern: IOS secret
+working tree (other files),tests/test_drift.py,90,pattern: IOS secret
+working tree (other files),tests/test_drift.py,93,pattern: IOS secret
+working tree (other files),tests/test_drift.py,210,pattern: IOS secret
+working tree (other files),tests/test_experiments.py,148,pattern: private key block
+working tree (other files),tests/test_lab.py,173,pattern: RouterOS password
+working tree (other files),tests/test_lab.py,180,pattern: IOS secret
+working tree (other files),tests/test_lab.py,205,pattern: IOS secret
+working tree (other files),tests/test_waves.py,26,pattern: IOS secret
+working tree (other files),tests/test_waves.py,283,pattern: IOS secret
