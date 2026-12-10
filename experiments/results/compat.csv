@@ -1,0 +1,5 @@
+platform,devices,dry_run_ok,dry_run_total,deploy_ok,deploy_rolled_back,deploy_failed,audit_ok,audit_total
+Cisco IOS XE (IOL L3),2,4,4,246,18,0,400,400
+Cisco IOS XE (IOL L2),2,4,4,264,0,0,400,400
+MikroTik RouterOS 7 (CHR),2,2,4,240,30,0,400,400
+Linux + FRR,3,6,6,378,30,0,600,600
